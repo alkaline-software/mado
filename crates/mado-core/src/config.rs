@@ -1,4 +1,4 @@
-//! The settings: defaults, then `~/.mado/config.json`, then the
+//! The settings: defaults, then `~/.alkaline/mado/config.json`, then the
 //! environment. Loading never fails; a file that does not parse is the
 //! defaults. Every field has a default, so a file written by an older
 //! version, or edited by hand with a field missing, still loads; a field

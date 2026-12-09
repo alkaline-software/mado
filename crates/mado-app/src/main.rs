@@ -77,9 +77,10 @@ fn with_active_window(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
 
 /// For a script: a picture of the settings once they are drawn, and after
 /// any moves the steps asked for (`run:`, 0.7 s apart from a second in),
-/// then quit.
+/// or after `MADO_SHOT_WAIT` milliseconds (a note gone), then quit.
 fn shoot_later(path: std::path::PathBuf, runs: u64, cx: &mut App) {
-    let wait = if runs == 0 { 900 } else { 1000 + 700 * runs + 600 };
+    let asked = std::env::var("MADO_SHOT_WAIT").ok().and_then(|w| w.parse::<u64>().ok());
+    let wait = asked.unwrap_or(if runs == 0 { 900 } else { 1000 + 700 * runs + 600 });
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
         let _ = cx.update(|cx| {

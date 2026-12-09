@@ -65,11 +65,17 @@ pub struct Mado {
     pub(crate) asked_trust: bool,
     pub(crate) at_login: bool,
     pub(crate) login_said: Option<String>,
+    /// When the mark of a refused Open at login was first drawn, for the
+    /// time it stands; none again at each press.
+    pub(crate) login_said_at: std::cell::Cell<Option<std::time::Instant>>,
     /// The action whose shortcut is being recorded.
     pub(crate) recording: Option<Action>,
     /// What a row says of its shortcut after a press: why it cannot be
-    /// one, or which action it was taken from.
+    /// one, or which action it was taken from. Set by `say_record`.
     pub(crate) record_said: Option<(Action, String)>,
+    /// When that line was first drawn, for the time it stands; none again
+    /// at each saying.
+    pub(crate) record_said_at: std::cell::Cell<Option<std::time::Instant>>,
     /// The shortcuts the system would not hold for Mado.
     pub(crate) refused: Vec<Action>,
     /// A copy run by a script with a home of its own: it holds no
@@ -90,20 +96,28 @@ pub struct Mado {
     tiling_drawn: bool,
 }
 
-/// What the Updates row's button says and does. Every state is a label
-/// on the one button, in its fixed width: nothing is added under the row.
-#[derive(Default, Clone)]
+/// What the Updates row says: the button's words, in its fixed width, and
+/// the note beside the row's name (`settings::line_noted`).
+#[derive(Default)]
 pub(crate) struct UpdateRow {
     pub checking: bool,
     pub found: Option<String>,
-    /// While a download runs: how far, from 0 to 100.
-    pub downloading: Option<u32>,
-    /// How the last check or install ended, until the next press.
+    /// An update is being fetched and put in place, from the press to the
+    /// quit.
+    pub installing: bool,
+    /// While the download runs: how far, from 0 to 100; none once it is
+    /// being put in place.
+    pub progress: Option<u32>,
+    /// How the last check the person asked for, or the last install,
+    /// ended, until the next.
     pub outcome: Option<Outcome>,
+    /// When the note beside "Updates" was first drawn, for the time it
+    /// stands (`settings::NOTE_FOR`); none again at each new answer.
+    pub said: std::cell::Cell<Option<std::time::Instant>>,
 }
 
-/// How a check or an install ended: the button's label, and on a failure
-/// the reason, in its tooltip.
+/// How a check or an install ended, for the note beside the row's name;
+/// a check's reason is in the note's tooltip.
 #[derive(Clone)]
 pub(crate) enum Outcome {
     UpToDate,
@@ -138,8 +152,10 @@ impl Mado {
             asked_trust: false,
             at_login: crate::sys::launches_at_login(),
             login_said: None,
+            login_said_at: Default::default(),
             recording: None,
             record_said: None,
+            record_said_at: Default::default(),
             refused: Vec::new(),
             probe,
             trust_drawn: false,
@@ -298,16 +314,23 @@ impl Mado {
     pub fn pick(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.picked != action {
             self.stop_recording(cx);
-            self.record_said = None;
+            self.say_record(None);
             self.picked_from = (self.picked, self.picked_from.1 + 1);
             self.picked = action;
         }
         cx.notify();
     }
 
+    /// What the hero's line says of a shortcut after a press, standing its
+    /// time again from when it is drawn.
+    pub fn say_record(&mut self, said: Option<(Action, String)>) {
+        self.record_said = said;
+        self.record_said_at.set(None);
+    }
+
     pub fn start_recording(&mut self, action: Action, cx: &mut Context<Self>) {
         self.recording = Some(action);
-        self.record_said = None;
+        self.say_record(None);
         crate::sys::record_keys(true);
         self.apply_shortcuts();
         cx.notify();
@@ -342,7 +365,7 @@ impl Mado {
                 self.stop_recording(cx);
             }
             Err(e) => {
-                self.record_said = Some((action, t(e.said()).to_string()));
+                self.say_record(Some((action, t(e.said()).to_string())));
                 cx.notify();
             }
         }
@@ -354,7 +377,7 @@ impl Mado {
         let taken = self.cfg.set_shortcut(action, shortcut);
         let shortcuts = self.cfg.shortcuts.clone();
         let _ = Config::edit(|c| c.shortcuts = shortcuts);
-        self.record_said = taken.map(|other| (action, tf("Taken from {action}", &[("action", &t(other.name()))])));
+        self.say_record(taken.map(|other| (action, tf("Taken from {action}", &[("action", &t(other.name()))]))));
         self.apply_shortcuts();
         self.sync();
     }
@@ -362,7 +385,7 @@ impl Mado {
     pub fn reset_shortcuts(&mut self, cx: &mut Context<Self>) {
         self.cfg.reset_shortcuts();
         let _ = Config::edit(|c| c.reset_shortcuts());
-        self.record_said = None;
+        self.say_record(None);
         self.apply_shortcuts();
         self.sync();
         cx.notify();
@@ -372,7 +395,7 @@ impl Mado {
     pub fn clear_shortcuts(&mut self, cx: &mut Context<Self>) {
         self.cfg.clear_shortcuts();
         let _ = Config::edit(|c| c.clear_shortcuts());
-        self.record_said = None;
+        self.say_record(None);
         self.apply_shortcuts();
         self.sync();
         cx.notify();
@@ -468,6 +491,7 @@ impl Mado {
             Ok(()) => self.login_said = None,
             Err(e) => self.login_said = Some(e),
         }
+        self.login_said_at.set(None);
         self.at_login = crate::sys::launches_at_login();
         cx.notify();
     }
@@ -615,6 +639,7 @@ impl Mado {
                 cx.spawn(async move |this, cx| {
                     let _ = this.update(cx, |this, cx| {
                         this.update.found = Some(latest);
+                        this.update.said.set(None);
                         cx.notify();
                     });
                 })
@@ -623,15 +648,19 @@ impl Mado {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| this.check_updates(cx));
+            let _ = this.update(cx, |this, cx| this.check_updates(false, cx));
         })
         .detach();
     }
 
-    /// Ask for the newest version, off the main thread.
-    pub(crate) fn check_updates(&mut self, cx: &mut Context<Self>) {
+    /// Ask for the newest version, off the main thread. What a check the
+    /// person `asked` for found is said beside the row's name; the daily
+    /// one says only that a version waits, or that GitHub could not be
+    /// reached.
+    pub(crate) fn check_updates(&mut self, asked: bool, cx: &mut Context<Self>) {
         self.update.checking = true;
         self.update.outcome = None;
+        self.update.said.set(None);
         cx.notify();
         let task = cx.background_executor().spawn(async { update::latest() });
         cx.spawn(async move |this, cx| {
@@ -646,11 +675,12 @@ impl Mado {
                             this.update.found = Some(latest);
                         } else {
                             this.update.found = None;
-                            this.update.outcome = Some(Outcome::UpToDate);
+                            this.update.outcome = asked.then_some(Outcome::UpToDate);
                         }
                     }
                     Err(e) => this.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &e)]))),
                 }
+                this.update.said.set(None);
                 cx.notify();
             });
         })
@@ -661,17 +691,21 @@ impl Mado {
     /// app opens once this one has gone.
     pub(crate) fn install_update(&mut self, cx: &mut Context<Self>) {
         let Some(version) = self.update.found.clone() else { return };
-        self.update.downloading = Some(0);
+        self.update.installing = true;
+        self.update.progress = Some(0);
         self.update.outcome = None;
+        self.update.said.set(None);
         cx.notify();
-        let (tx, rx) = std::sync::mpsc::channel::<u32>();
+        // How far the download is, and none once it is being put in place.
+        let (tx, rx) = std::sync::mpsc::channel::<Option<u32>>();
         let task = cx.background_executor().spawn(async move {
-            update::download(&version, &|done, total| {
+            let file = update::download(&version, &|done, total| {
                 if let Some(total) = total.filter(|t| *t > 0) {
-                    let _ = tx.send((done * 100 / total) as u32);
+                    let _ = tx.send(Some((done * 100 / total) as u32));
                 }
-            })
-            .and_then(|file| update::install(&file))
+            })?;
+            let _ = tx.send(None);
+            update::install(&file)
         });
         cx.spawn(async move |this, cx| {
             let ticker = async {
@@ -680,8 +714,8 @@ impl Mado {
                     let p = rx.try_iter().last();
                     if this
                         .update(cx, |this, cx| {
-                            if let Some(p) = p {
-                                this.update.downloading = Some(p);
+                            if let Some(p) = p.filter(|p| *p != this.update.progress) {
+                                this.update.progress = p;
                                 cx.notify();
                             }
                         })
@@ -693,11 +727,13 @@ impl Mado {
             };
             let done = first_of(task, ticker).await;
             let _ = this.update(cx, |this, cx| {
-                this.update.downloading = None;
+                this.update.installing = false;
+                this.update.progress = None;
                 match done {
                     Ok(()) => cx.quit(),
                     Err(e) => this.update.outcome = Some(Outcome::InstallFailed(tf("The update did not go through: {e}", &[("e", &e)]))),
                 }
+                this.update.said.set(None);
                 cx.notify();
             });
         })
@@ -724,7 +760,7 @@ impl Mado {
                 // A press that cannot be a shortcut, on the first row.
                 "wrong" => {
                     self.recording = Some(self.picked);
-                    self.record_said = Some((self.picked, t(mado_core::shortcut::Invalid::NoModifier.said()).to_string()));
+                    self.say_record(Some((self.picked, t(mado_core::shortcut::Invalid::NoModifier.said()).to_string())));
                 }
                 // An action run on the window in front, a second after the
                 // settings open: a probe copy is in front, so it moves its
@@ -762,18 +798,34 @@ impl Mado {
                     })
                     .detach();
                 }
-                // A newer version waits: About's dot and its button.
+                // The footprint shown and then put away, as at a drag's
+                // end: gone from the screen after its fade, so the system
+                // sees no window of Mado's but the settings.
+                "footprintgone" => {
+                    cx.spawn(async move |_, cx| {
+                        cx.background_executor().timer(Duration::from_millis(900)).await;
+                        if let Some((_, f)) = crate::sys::own_window() {
+                            crate::sys::footprint(crate::sys::Footprint::Show(mado_core::layout::Rect::new(f.x + 16., f.y + 60., f.w / 2. - 24., f.h - 76.), None));
+                        }
+                        cx.background_executor().timer(Duration::from_millis(900)).await;
+                        crate::sys::footprint(crate::sys::Footprint::Hide);
+                    })
+                    .detach();
+                }
+                // A newer version waits: About's dot, its button and the
+                // link to its notes.
                 "updatefound" => self.update.found = Some("9.9.9".into()),
                 // The Updates button's own press: a real check, fetched.
-                "check" => self.check_updates(cx),
-                // Each state the Updates button comes to after a press;
+                "check" => self.check_updates(true, cx),
+                // Each state the Updates row comes to after a press;
                 // nothing is fetched.
                 "checking" => self.update.checking = true,
                 "uptodate" => self.update.outcome = Some(Outcome::UpToDate),
                 "checkfailed" => self.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &"GitHub answered 404")]))),
-                "downloading" => {
+                "downloading" | "installing" => {
                     self.update.found = Some("9.9.9".into());
-                    self.update.downloading = Some(100);
+                    self.update.installing = true;
+                    self.update.progress = (step == "downloading").then_some(100);
                 }
                 "installfailed" => {
                     self.update.found = Some("9.9.9".into());

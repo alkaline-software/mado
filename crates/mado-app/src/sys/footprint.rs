@@ -9,10 +9,14 @@
 //! while it fades in, over 280 ms, as macOS's own tiling shows where a
 //! window will go; it slides to the next area over 220 ms and fades out
 //! over 160 ms, all on the studio's curve (ease out quint, as
-//! cubic-bezier 0.23, 1, 0.32, 1). Faded out it stays ordered in at no
-//! opacity, so showing it again is one change.
+//! cubic-bezier 0.23, 1, 0.32, 1). Faded out it is ordered out, and kept
+//! for the next drag. A window ordered in at no opacity is still one on
+//! the screen to the system: with it there, the system told Mado opened
+//! again (from Finder, Spotlight or the Dock) that it had a window open,
+//! gpui passed the reopen on only to an app with none, and the settings,
+//! the way back with the menu bar item hidden, never opened.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 
 use mado_core::layout::Rect;
@@ -24,6 +28,9 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 thread_local! {
     static PANEL: RefCell<Option<(Retained<NSWindow>, bool)>> = const { RefCell::new(None) };
+    /// Counts each show and hide, so a fade-out ends by ordering the panel
+    /// out only when nothing showed it again while it faded.
+    static TURN: Cell<u64> = const { Cell::new(0) };
 }
 
 /// The accent's pale shade, the lilac the dark appearance wears, for the
@@ -52,7 +59,7 @@ fn panel(mtm: MainThreadMarker, dark: bool) -> Retained<NSWindow> {
 }
 
 /// A borderless window over every app that the pointer goes through,
-/// holding the plate, ordered in at no opacity.
+/// holding the plate, at no opacity; `show` orders it in.
 fn plate(mtm: MainThreadMarker, dark: bool) -> Retained<NSWindow> {
     let window = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), NSRect::new(NSPoint::new(0., 0.), NSSize::new(10., 10.)), NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered, false) };
     unsafe { window.setReleasedWhenClosed(false) };
@@ -106,7 +113,6 @@ fn plate(mtm: MainThreadMarker, dark: bool) -> Retained<NSWindow> {
     }
     window.setContentView(Some(&pane));
     window.setAlphaValue(0.);
-    window.orderFrontRegardless();
     window
 }
 
@@ -139,15 +145,19 @@ fn animate(ms: u64, change: impl Fn() + 'static) {
 
 /// What `change` does to an animator, carried over `ms` on a curve.
 pub(super) fn animate_with(ms: u64, points: (f32, f32, f32, f32), change: impl Fn() + 'static) {
-    let block = block2::RcBlock::new(move |ctx: NonNull<NSAnimationContext>| {
+    NSAnimationContext::runAnimationGroup(&group(ms, points, change));
+}
+
+/// The block that carries `change` over `ms` on a curve.
+fn group(ms: u64, points: (f32, f32, f32, f32), change: impl Fn() + 'static) -> block2::RcBlock<dyn Fn(NonNull<NSAnimationContext>)> {
+    block2::RcBlock::new(move |ctx: NonNull<NSAnimationContext>| {
         let ctx = unsafe { ctx.as_ref() };
         ctx.setDuration(ms as f64 / 1000.);
         if let Some(f) = curve(points) {
             let _: () = unsafe { msg_send![ctx, setTimingFunction: &*f] };
         }
         change();
-    });
-    NSAnimationContext::runAnimationGroup(&block);
+    })
 }
 
 
@@ -158,7 +168,8 @@ pub fn show(frame: &Rect, from: Option<&Rect>) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let window = panel(mtm, dark(mtm));
     let to = cocoa(frame, mtm);
-    if window.alphaValue() < 0.5 {
+    TURN.with(|t| t.set(t.get() + 1));
+    if window.alphaValue() < 0.5 || !window.isVisible() {
         let start = from.copied().unwrap_or_else(|| {
             let (dw, dh) = (frame.w * 0.06, frame.h * 0.06);
             Rect::new(frame.x + dw / 2., frame.y + dh / 2., frame.w - dw, frame.h - dh)
@@ -180,8 +191,19 @@ pub fn show(frame: &Rect, from: Option<&Rect>) {
     }
 }
 
+/// Faded out, then ordered out, unless a show came while it faded.
 pub fn hide() {
     let Some(window) = PANEL.with(|p| p.borrow().as_ref().map(|(w, _)| w.clone())) else { return };
-    animate(160, move || window.animator().setAlphaValue(0.));
+    let turn = TURN.with(|t| {
+        t.set(t.get() + 1);
+        t.get()
+    });
+    let fading = window.clone();
+    let done = block2::RcBlock::new(move || {
+        if TURN.with(|t| t.get()) == turn {
+            window.orderOut(None);
+        }
+    });
+    NSAnimationContext::runAnimationGroup_completionHandler(&group(160, EASE, move || fading.animator().setAlphaValue(0.)), Some(&done));
 }
 

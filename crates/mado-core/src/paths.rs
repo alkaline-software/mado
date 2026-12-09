@@ -1,6 +1,7 @@
-//! Where Mado keeps its files: one folder, `~/.mado`, which
-//! `MADO_HOME` overrides (the tests and a probe copy use it, so neither
-//! touches the person's own).
+//! Where Mado keeps its files: one folder, `~/.alkaline/mado`, in the
+//! studio's folder, which `MADO_HOME` overrides (the tests and a probe
+//! copy use it, so neither touches the person's own). A `~/.mado` from
+//! before is moved there whole at the first launch.
 //!
 //! Every write is a temp file and a rename, so a reader sees the old file
 //! or the new one and never half of one.
@@ -15,11 +16,69 @@ pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// The data folder.
+/// The studio's folder in the home folder, where each of its apps keeps
+/// a folder of its own.
+pub fn studio() -> PathBuf {
+    home().join(".alkaline")
+}
+
+/// The data folder. `MADO_HOME` overrides (tests and probes use it).
+/// It is `~/.alkaline/mado`; a folder from before the move, `~/.mado`,
+/// is moved there whole at the first launch with no other copy running (`settle`, `other_copy_running`).
 pub fn root() -> PathBuf {
-    match std::env::var_os("MADO_HOME").filter(|v| !v.is_empty()) {
-        Some(p) => PathBuf::from(p),
-        None => home().join(".mado"),
+    if let Some(p) = std::env::var_os("MADO_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(p);
+    }
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let (new, old) = (studio().join("mado"), vec![home().join(".mado")]);
+        if !new.exists() && other_copy_running() {
+            if let Some(from) = old.iter().find(|p| p.is_dir()) {
+                return from.clone();
+            }
+        }
+        settle(&new, &old)
+    })
+    .clone()
+}
+
+/// Whether a copy of Mado other than this process runs now: the
+/// installed app beside a dev build, or the one a new launch is about to
+/// end. It works in the folder from before and opens its files there by
+/// name, so the move waits for a launch with none, and this run uses the
+/// folder from before too: moved under it, that copy would make an empty
+/// folder at the old place and write there. A Mac's `pgrep` leaves out
+/// its own ancestors unless asked (`-a`, which on Linux means something
+/// else). Off Unix none is known.
+fn other_copy_running() -> bool {
+    if !cfg!(unix) {
+        return false;
+    }
+    let args: &[&str] = if cfg!(target_os = "macos") { &["-a", "-i", "-x", "Mado"] } else { &["-i", "-x", "Mado"] };
+    let Ok(out) = std::process::Command::new("pgrep").args(args).output() else { return false };
+    let own = std::process::id();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_whitespace().next()?.parse::<u32>().ok()).any(|pid| pid != own)
+}
+
+/// Where the data is: `new`, moved there from the first of `old` that is
+/// a folder when `new` is not there yet. The move is a rename, whole, so
+/// the data is never half in each; nothing is copied. A move that fails
+/// leaves the data where it was and that folder is used, so nothing goes
+/// missing; another copy of the app that moved it first is no failure.
+pub fn settle(new: &Path, old: &[PathBuf]) -> PathBuf {
+    if new.exists() {
+        return new.to_path_buf();
+    }
+    let Some(from) = old.iter().find(|p| p.is_dir()) else {
+        return new.to_path_buf();
+    };
+    if let Some(parent) = new.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    match fs::rename(from, new) {
+        Ok(()) => new.to_path_buf(),
+        Err(_) if new.exists() => new.to_path_buf(),
+        Err(_) => from.clone(),
     }
 }
 

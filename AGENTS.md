@@ -11,7 +11,7 @@ The one idea: **the core decides, the app carries out.** Where every action puts
 Mado's design is held to the studio's bar: minimal, calm, intuitive, finished in every state. `docs/design.md` is that standard in Mado's terms (its orchid accent, its icon, its one window, the menu bar item, motion, languages), and every change a person can see meets it unasked. Five of its rules hold in every session:
 
 - **Nothing jumps.** What appears, goes, opens, closes, grows or moves does so over a moment, with the pattern its neighbors use (`widgets.rs`, `menu.rs`).
-- **A press moves nothing.** A press changes what is in its own place and nothing else: no row, card, pill or page grows, shrinks or moves by a pixel, in any direction. What it has to say goes in room that is there in every state (the button's own words, a line under the row in every state, a tooltip), and a control whose words change is one width in every language.
+- **A press moves nothing.** A press changes what is in its own place and nothing else: no row, card, pill or page grows, shrinks or moves by a pixel, in any direction. What it has to say goes in room that is there in every state (the button's own words, beside the row's name with `line_noted`, a line under the row in every state, a tooltip) and passes after six seconds, faded in and out, unless what it says is still going on; a control whose words change is one width in every language.
 - **No sharp corners.** A rounded box is round at every corner whatever is drawn in it. gpui clips content to the rectangle, never the rounded corner, so a box whose content reaches a corner lays `widgets::round_corners` last, in the opaque color seen around it.
 - **Words are few.** A row's name says what it is; a line under it only where the name does not say it all.
 - **Look before saying it is done:** at all the change shows, hides or moves, in both appearances and in French or German, and at each state a press leads to beside the state before it (`scripts/press-diff.R`), and at every rounded box's corners enlarged (`scripts/corners.R`, `docs/probing.md`).
@@ -56,8 +56,8 @@ crates/mado-core/          everything without a window
   src/layout.rs              where a window goes: plan, the tilings, settle, Restore, a drag away
   src/snap.rs                the snap areas: which action a cursor at an edge or a corner asks for
   src/shortcut.rs            modifiers and a Mac key code; config text "ctrl-alt-left"; display "⌃⌥←"
-  src/config.rs              ~/.mado/config.json: shortcuts, snap areas, ignored apps, the menu bar item
-  src/paths.rs process.rs    the home folder and atomic writes; child processes
+  src/config.rs              ~/.alkaline/mado/config.json: shortcuts, snap areas, ignored apps, the menu bar item
+  src/paths.rs process.rs    the data folder (~/.alkaline/mado, a ~/.mado moved there) and atomic writes; child processes
   src/update.rs              the newest release, its disk image, and putting it in place
   src/bin/mado-core.rs       paths | config | shortcuts | place | update | --try-update
   tests/core.rs

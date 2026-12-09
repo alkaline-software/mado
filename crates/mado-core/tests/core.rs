@@ -105,3 +105,48 @@ fn every_system_has_an_installer_name() {
     let name = update::asset_name().expect("this system has an installer");
     assert!(name.starts_with(update::APP), "{name}");
 }
+
+#[test]
+fn settle_moves_an_old_folder_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let (new, old) = (dir.path().join(".alkaline/mado"), dir.path().join(".mado"));
+    std::fs::create_dir_all(old.join("state")).unwrap();
+    std::fs::write(old.join("config.json"), "{}").unwrap();
+    std::fs::write(old.join("state/ui.json"), "{\"opened\":true}").unwrap();
+    assert_eq!(paths::settle(&new, &[old.clone()]), new);
+    assert_eq!(std::fs::read_to_string(new.join("config.json")).unwrap(), "{}");
+    assert_eq!(std::fs::read_to_string(new.join("state/ui.json")).unwrap(), "{\"opened\":true}");
+    assert!(!old.exists());
+}
+
+#[test]
+fn settle_keeps_a_new_folder_and_leaves_the_old() {
+    let dir = tempfile::tempdir().unwrap();
+    let (new, old) = (dir.path().join(".alkaline/mado"), dir.path().join(".mado"));
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("config.json"), "{}").unwrap();
+    assert_eq!(paths::settle(&new, &[old.clone()]), new);
+    assert!(old.join("config.json").exists());
+    assert!(!new.join("config.json").exists());
+}
+
+#[test]
+fn settle_with_nothing_to_move_is_the_new_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = dir.path().join(".alkaline/mado");
+    assert_eq!(paths::settle(&new, &[dir.path().join(".mado")]), new);
+    assert!(!new.exists(), "nothing is made until it is written");
+}
+
+#[test]
+fn settle_uses_the_old_folder_when_the_move_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    // The studio's folder is a file, so nothing can be made in it.
+    std::fs::write(dir.path().join(".alkaline"), "").unwrap();
+    let (new, old) = (dir.path().join(".alkaline/mado"), dir.path().join(".mado"));
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("config.json"), "{}").unwrap();
+    assert_eq!(paths::settle(&new, &[old.clone()]), old);
+    assert!(old.join("config.json").exists());
+}

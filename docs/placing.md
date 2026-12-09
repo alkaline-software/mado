@@ -71,7 +71,7 @@ Rectangle's thirds, fourths and sixths along an edge, its snap modifiers, early 
 
 ## The config
 
-`~/.mado/config.json` (`MADO_HOME` overrides): `app` (appearance, language, check_updates), `menu_bar` (shown, swap), `snapping` (on), `ignored` (bundle ids) and `shortcuts` (action key to text). Every field has a default. A field no version reads now (`windows`, an older version's gaps and sizes) is passed over as the file loads and left out the next time it is written. `Config::edit` starts from the file, so an override from the environment is never written back.
+`~/.alkaline/mado/config.json` (`MADO_HOME` overrides): `app` (appearance, language, check_updates), `menu_bar` (shown, swap), `snapping` (on), `ignored` (bundle ids) and `shortcuts` (action key to text). Every field has a default. A field no version reads now (`windows`, an older version's gaps and sizes) is passed over as the file loads and left out the next time it is written. `Config::edit` starts from the file, so an override from the environment is never written back.
 
 ## From a terminal
 
