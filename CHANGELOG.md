@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.5
+
+1. **Settings come back with the menu bar item hidden.** Opening Mado again while it runs opens its settings, as it was meant to; after a window had been dragged, it did nothing.
+2. **Nothing moves when you press.** Checking for updates answers beside the Updates row's name, and what a shortcut's press says and a refused Open at login pass the same way, each fading after a few seconds.
+3. **Failed checks are told.** When the daily check for updates cannot reach GitHub, About says so.
+4. **One folder for the studio's apps.** Mado keeps its settings in `~/.alkaline/mado`, beside the studio's other apps, and moves them there by itself at its first launch.
+
 ## v0.1.4
 
 1. **Buttons stay where they are.** A press changes only what was pressed: checking for updates says Checking…, Up to date or Check failed on its own button, and nothing in the settings moves.
