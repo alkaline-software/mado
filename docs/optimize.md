@@ -25,6 +25,26 @@ About keeping Mado fast and light: the three aims of a pass, how one is done, an
 
 Newest first.
 
+### v0.1.5, 2026-12-09: the third pass
+
+Covered `d3060cc` to `fb411e7`: v0.1.4, the data folder in `~/.alkaline/mado` (`paths::root`, `settle` and the other copy's `pgrep`), the notes a press leaves that pass after six seconds (`settings::passing`, `line_noted`) and the footprint ordered out once it fades (`sys/footprint.rs`).
+
+Looked at: what `paths::root` costs at the first call and after; whether the notes' timers wake the app with nothing shown or the window closed; whether the footprint does more during a drag; whether the main thread waits. Measured in dev builds and probe copies while other builds kept the machine busy (load average 16 to 99): each figure is the median of five runs, or of the eleven calls after the first in one.
+
+Found and fixed:
+
+- **A note's fade out was cut to a frame or two.** The system wakes a timer of six seconds late, to gather wakeups (dispatch's leeway, up to a tenth of the wait): measured, 6 s came at 6.35 to 6.38 s and 6.4 s at 6.77 to 6.80 s. The fade out was timed from the note's first drawing, so the frame at 6.37 s began it and the note was dropped at 6.40 s. `passing` now times the fade from the frame that starts it (`Said`): 3 or 4 frames over 33 to 50 ms before, 25 frames over 400 ms after, the note gone at 6.80 s. Still two wakeups a note, and none once it has gone.
+- **The other copy was looked for whenever `~/.alkaline/mado` was missing,** with nothing to move: a fresh install's first launch ran `pgrep` on the main thread. It is now asked only when `~/.mado` is there. The first call of `root` with neither folder: 42.2 ms before, 33 µs after. With `~/.mado` there and another Mado running, 41.3 ms, as before, which the move needs. `pgrep` now starts through `process::command`.
+
+Left as it is:
+
+- `paths::root` after the first call: 60 to 130 ns, a read of `MADO_HOME` and a copy of the path; the first call with the folder there, 22 µs. It is called at a load or a save, never at a frame.
+- The footprint is shown or put away only when the area under the cursor changes, never at each drag event, on the drags' thread and in the app's own drag. Shown again from ordered out: 529 µs, against 472 µs for the v0.1.4 code, which left it ordered in at no opacity (the 60 µs is `orderFrontRegardless`, once an area); a slide 155 µs and 142 µs; put away 82 µs and 80 µs; the first show of a run 6 ms in both, the panel being made. Once it has faded, the probe has one window on the screen, not two. At rest after it, 0.3% CPU and no idle wakeups with the settings open, the same for both.
+- A note at rest between its fades asks for no frame. At rest with the settings closed: 0.0% CPU and no idle wakeups; open on About, 0.2 to 0.3% (1% now and then for a second) and none, with a note shown or without.
+- The main thread waits only on that one `pgrep`, once a run, at the launch that moves the folder.
+
+Left for later: what the first pass left, unchanged. Each needs the dev bundle with Accessibility given and a person's hands, since a probe copy moves no other app's window. The window server's share of the footprint ordered in or out was not compared: the machine was too busy to see a change that small.
+
 ### v0.1.3, 2026-11-24: the second pass
 
 Covered `16ad847` to `4420fb0`: the settings at 860 wide, every press kept in its own control (the Updates button's states, fixed widths, the mark at Open at login) and the corner masks on Actions.

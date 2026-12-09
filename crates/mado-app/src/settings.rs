@@ -343,28 +343,48 @@ fn line_noted(title: SharedString, note: Option<AnyElement>, control: AnyElement
         .into_any_element()
 }
 
-/// A note a press left, standing `NOTE_FOR` from when it is first drawn
-/// (`said`, none again at each new saying), fading in and out where it
-/// stands over `NOTE_FADE`; none once it has gone. A frame is asked for
-/// at each end, since nothing else moves then.
-fn passing(id: &str, note: impl IntoElement, said: &Cell<Option<Instant>>, cx: &mut Context<Mado>) -> Option<AnyElement> {
-    let since = said.get().unwrap_or_else(|| {
-        let now = Instant::now();
-        said.set(Some(now));
-        for wait in [NOTE_FOR, NOTE_FOR + NOTE_FADE] {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-            .detach();
-        }
-        now
-    });
-    let shown = since.elapsed();
-    if shown >= NOTE_FOR + NOTE_FADE {
-        return None;
+/// Where a note a press left is in its time (`passing`): not drawn yet,
+/// drawn since an instant, or fading out since one. `New` again at each
+/// new saying.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Said {
+    #[default]
+    New,
+    Since(Instant),
+    Going(Instant),
+}
+
+/// A note a press left, fading in where it stands as it is first drawn,
+/// standing `NOTE_FOR`, then fading out over `NOTE_FADE` from the first
+/// frame after that; none once it has gone. A frame is asked for at each
+/// end, since nothing else moves then. The fade out is timed from the
+/// frame that starts it: the system wakes a timer of six seconds up to a
+/// tenth of its wait late, to gather wakeups, and a fade timed from the
+/// note's first drawing was cut to a frame or two.
+fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Mado>) -> Option<AnyElement> {
+    fn wake(wait: Duration, cx: &mut Context<Mado>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
-    let out = shown >= NOTE_FOR;
+    let now = Instant::now();
+    let out = match said.get() {
+        Said::New => {
+            said.set(Said::Since(now));
+            wake(NOTE_FOR, cx);
+            false
+        }
+        Said::Since(t) if now.duration_since(t) < NOTE_FOR => false,
+        Said::Since(_) => {
+            said.set(Said::Going(now));
+            wake(NOTE_FADE, cx);
+            true
+        }
+        Said::Going(t) if now.duration_since(t) < NOTE_FADE => true,
+        Said::Going(_) => return None,
+    };
     let key = ElementId::Name(format!("{id}-{}", if out { "out" } else { "in" }).into());
     // It may shrink, so words cut to the room there is end in an ellipsis.
     Some(div().min_w_0().child(note).with_animation(key, Animation::new(NOTE_FADE).with_easing(ease_out_quint()), move |d, t| d.opacity(if out { 1. - t } else { t })).into_any_element())

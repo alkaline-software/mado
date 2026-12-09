@@ -32,9 +32,13 @@ pub fn root() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
         let (new, old) = (studio().join("mado"), vec![home().join(".mado")]);
-        if !new.exists() && other_copy_running() {
+        // Another copy is looked for only when there is a folder to move:
+        // `pgrep` takes about 40 ms, on the main thread at launch.
+        if !new.exists() {
             if let Some(from) = old.iter().find(|p| p.is_dir()) {
-                return from.clone();
+                if other_copy_running() {
+                    return from.clone();
+                }
             }
         }
         settle(&new, &old)
@@ -55,7 +59,7 @@ fn other_copy_running() -> bool {
         return false;
     }
     let args: &[&str] = if cfg!(target_os = "macos") { &["-a", "-i", "-x", "Mado"] } else { &["-i", "-x", "Mado"] };
-    let Ok(out) = std::process::Command::new("pgrep").args(args).output() else { return false };
+    let Ok(out) = crate::process::command("pgrep").args(args).output() else { return false };
     let own = std::process::id();
     String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_whitespace().next()?.parse::<u32>().ok()).any(|pid| pid != own)
 }

@@ -9,6 +9,7 @@
 //! (`sys::place_front`). A drag to a snap area is watched by a thread of
 //! its own (`sys::snap`), which shares the memory of what was moved.
 
+use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ use mado_core::update;
 
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
+use crate::settings::Said;
 use crate::widgets::Motion;
 
 actions!(mado, [OpenSettings, Escape]);
@@ -65,17 +67,17 @@ pub struct Mado {
     pub(crate) asked_trust: bool,
     pub(crate) at_login: bool,
     pub(crate) login_said: Option<String>,
-    /// When the mark of a refused Open at login was first drawn, for the
-    /// time it stands; none again at each press.
-    pub(crate) login_said_at: std::cell::Cell<Option<std::time::Instant>>,
+    /// Where the mark of a refused Open at login is in its time
+    /// (`settings::passing`); `New` again at each press.
+    pub(crate) login_said_at: Cell<Said>,
     /// The action whose shortcut is being recorded.
     pub(crate) recording: Option<Action>,
     /// What a row says of its shortcut after a press: why it cannot be
     /// one, or which action it was taken from. Set by `say_record`.
     pub(crate) record_said: Option<(Action, String)>,
-    /// When that line was first drawn, for the time it stands; none again
+    /// Where that line is in its time (`settings::passing`); `New` again
     /// at each saying.
-    pub(crate) record_said_at: std::cell::Cell<Option<std::time::Instant>>,
+    pub(crate) record_said_at: Cell<Said>,
     /// The shortcuts the system would not hold for Mado.
     pub(crate) refused: Vec<Action>,
     /// A copy run by a script with a home of its own: it holds no
@@ -111,9 +113,9 @@ pub(crate) struct UpdateRow {
     /// How the last check the person asked for, or the last install,
     /// ended, until the next.
     pub outcome: Option<Outcome>,
-    /// When the note beside "Updates" was first drawn, for the time it
-    /// stands (`settings::NOTE_FOR`); none again at each new answer.
-    pub said: std::cell::Cell<Option<std::time::Instant>>,
+    /// Where the note beside "Updates" is in its time
+    /// (`settings::passing`); `New` again at each new answer.
+    pub said: Cell<Said>,
 }
 
 /// How a check or an install ended, for the note beside the row's name;
@@ -325,7 +327,7 @@ impl Mado {
     /// time again from when it is drawn.
     pub fn say_record(&mut self, said: Option<(Action, String)>) {
         self.record_said = said;
-        self.record_said_at.set(None);
+        self.record_said_at.set(Said::New);
     }
 
     pub fn start_recording(&mut self, action: Action, cx: &mut Context<Self>) {
@@ -491,7 +493,7 @@ impl Mado {
             Ok(()) => self.login_said = None,
             Err(e) => self.login_said = Some(e),
         }
-        self.login_said_at.set(None);
+        self.login_said_at.set(Said::New);
         self.at_login = crate::sys::launches_at_login();
         cx.notify();
     }
@@ -639,7 +641,7 @@ impl Mado {
                 cx.spawn(async move |this, cx| {
                     let _ = this.update(cx, |this, cx| {
                         this.update.found = Some(latest);
-                        this.update.said.set(None);
+                        this.update.said.set(Said::New);
                         cx.notify();
                     });
                 })
@@ -660,7 +662,7 @@ impl Mado {
     pub(crate) fn check_updates(&mut self, asked: bool, cx: &mut Context<Self>) {
         self.update.checking = true;
         self.update.outcome = None;
-        self.update.said.set(None);
+        self.update.said.set(Said::New);
         cx.notify();
         let task = cx.background_executor().spawn(async { update::latest() });
         cx.spawn(async move |this, cx| {
@@ -680,7 +682,7 @@ impl Mado {
                     }
                     Err(e) => this.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &e)]))),
                 }
-                this.update.said.set(None);
+                this.update.said.set(Said::New);
                 cx.notify();
             });
         })
@@ -694,7 +696,7 @@ impl Mado {
         self.update.installing = true;
         self.update.progress = Some(0);
         self.update.outcome = None;
-        self.update.said.set(None);
+        self.update.said.set(Said::New);
         cx.notify();
         // How far the download is, and none once it is being put in place.
         let (tx, rx) = std::sync::mpsc::channel::<Option<u32>>();
@@ -733,7 +735,7 @@ impl Mado {
                     Ok(()) => cx.quit(),
                     Err(e) => this.update.outcome = Some(Outcome::InstallFailed(tf("The update did not go through: {e}", &[("e", &e)]))),
                 }
-                this.update.said.set(None);
+                this.update.said.set(Said::New);
                 cx.notify();
             });
         })
