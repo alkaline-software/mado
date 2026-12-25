@@ -22,7 +22,7 @@
 const FPS = 30, LENGTH = 12;   // seconds, looped
 const W = 1920, H = 1008;
 const PAPER = '#F3F1EA', SHEET = '#F8F6F0', INK = '#1F1E1D', MUTED = '#77746B', LINE = '#8E8A80';
-const ORCHID = '#845293', LILAC = '#C498D2';
+const ROSE = '#9C4A66', PINK = '#DA93A9';
 const SAGE = '#578F63', SLATE = '#4489AE';
 const SERIF = '"Source Serif 4", "Source Serif Pro", Georgia, serif';
 const MONO = '"JetBrains Mono", Menlo, monospace';
@@ -203,7 +203,7 @@ function header() {
   const w = ctx.measureText('Mado').width;
   ctx.fillStyle = MUTED; ctx.font = `400 46px ${CJK}`;
   ctx.fillText('窓', 182 + w + 26, 126);
-  ctx.fillStyle = ORCHID; ctx.font = `400 30px ${MONO}`; ctx.textAlign = 'right';
+  ctx.fillStyle = ROSE; ctx.font = `400 30px ${MONO}`; ctx.textAlign = 'right';
   ctx.fillText('for macOS', W - 86, 120);
   ctx.textAlign = 'left';
   ctx.fillStyle = INK; ctx.font = `600 84px ${SERIF}`;
@@ -228,7 +228,7 @@ function screen() {
   // The menus at the left, as short lines; Mado's image and the clock at the right.
   let x = S.x + 28;
   for (const len of [16, 34, 26, 30, 44]) { hair(x, S.y + S.bar / 2, x + len, S.y + S.bar / 2, hex(LINE, 0.7), 2); x += len + 22; }
-  madoGlyph(S.x + S.w - 168, S.y + 7, 1.2, ORCHID);
+  madoGlyph(S.x + S.w - 168, S.y + 7, 1.2, ROSE);
   hair(S.x + S.w - 112, S.y + S.bar / 2, S.x + S.w - 30, S.y + S.bar / 2, hex(LINE, 0.7), 2);
 }
 
@@ -276,8 +276,8 @@ function drawFootprint(f) {
   const g = 4, r = f.r;
   ctx.save(); ctx.globalAlpha = f.alpha;
   rr(r.x + g, r.y + g, r.w - g * 2, r.h - g * 2, 14);
-  ctx.fillStyle = hex(LILAC, 0.11); ctx.fill();
-  ctx.strokeStyle = hex(ORCHID, 0.5); ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = hex(PINK, 0.11); ctx.fill();
+  ctx.strokeStyle = hex(ROSE, 0.5); ctx.lineWidth = 2; ctx.stroke();
   ctx.restore();
 }
 
@@ -294,9 +294,9 @@ function arrow(p, down) {
 function key(x, y, sym, lit, down) {
   const s = 46, dy = down ? 2 : 0;
   rr(x, y + dy, s, s, 9);
-  ctx.fillStyle = down ? hex(LILAC, 0.35) : SHEET; ctx.fill();
-  ctx.strokeStyle = lit ? ORCHID : hex(LINE, 0.9); ctx.lineWidth = lit ? 2 : 1.6; ctx.stroke();
-  ctx.fillStyle = lit ? ORCHID : INK; ctx.font = `500 24px ${KEYS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = down ? hex(PINK, 0.35) : SHEET; ctx.fill();
+  ctx.strokeStyle = lit ? ROSE : hex(LINE, 0.9); ctx.lineWidth = lit ? 2 : 1.6; ctx.stroke();
+  ctx.fillStyle = lit ? ROSE : INK; ctx.font = `500 24px ${KEYS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(sym, x + s / 2, y + s / 2 + dy + 1);
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
 }
@@ -313,7 +313,7 @@ function list(t) {
     if (row.keys) {
       row.keys.forEach((k, j) => key(X + j * 56, y - 34, k, lit, pressed(t, row)));
     } else {
-      ctx.fillStyle = lit ? ORCHID : INK; ctx.font = `400 30px ${MONO}`;
+      ctx.fillStyle = lit ? ROSE : INK; ctx.font = `400 30px ${MONO}`;
       ctx.fillText(row.word, X, y);
     }
     ctx.fillStyle = lit ? INK : MUTED; ctx.font = `italic 400 34px ${SERIF}`;

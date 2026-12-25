@@ -1128,10 +1128,13 @@ impl Mado {
             Some((_, flag, letters)) => (*flag, letters.to_string(), true),
             None => ("icons/globe.svg", t("System").to_string(), false),
         };
+        let under = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+        let drawn = under.clone();
         // One width for every language it can name: a pick from its list
         // changes its words and moves none of its edges.
         h_flex()
             .id("language-pill")
+            .relative()
             .w(LANG_W)
             .justify_center()
             .h(CONTROL_H)
@@ -1146,8 +1149,10 @@ impl Mado {
             .hover(|s| s.bg(theme.foreground.opacity(0.06)))
             // A press on it is not a drag of the window's top.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                let at = ev.position() + point(px(-60.), px(16.));
+            // Its list drops from under it, wherever in it the press was.
+            .child(canvas(move |b, _, _| drawn.set(b), |_, _, _, _| ()).absolute().inset_0())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let at = under.get().bottom_left() + point(px(0.), px(4.));
                 let chosen = crate::i18n::chosen(&this.cfg.app.language);
                 let mut entries = vec![Entry::Choice { id: "system".into(), icon: "icons/globe.svg", label: t("System").into(), picture: false, chosen: chosen == "system" }, Entry::Rule];
                 entries.extend(crate::i18n::CHOICES.iter().map(|(code, flag, letters)| Entry::Choice { id: (*code).into(), icon: flag, label: (*letters).into(), picture: true, chosen: chosen == *code }));

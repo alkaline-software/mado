@@ -4,7 +4,7 @@ What the product stands on, the bar every change meets, and the rules that hold 
 
 ## The standard
 
-Mado's design is held to the studio's bar: minimal, calm, intuitive, finished in every state. `docs/design.md` is that standard in Mado's terms (its orchid accent, its icon, its one window, the menu bar item, motion, languages), and every change a person can see meets it unasked. Five of its rules hold in every session:
+Mado's design is held to the studio's bar: minimal, calm, intuitive, finished in every state. `docs/design.md` is that standard in Mado's terms (its rose accent, its icon, its one window, the menu bar item, motion, languages), and every change a person can see meets it unasked. Five of its rules hold in every session:
 
 - **Nothing jumps.** What appears, goes, opens, closes, grows or moves does so over a moment, with the pattern its neighbors use (`widgets.rs`, `menu.rs`).
 - **A press moves nothing.** A press changes what is in its own place and nothing else: no row, card, pill or page grows, shrinks or moves by a pixel, in any direction. What it has to say goes in room that is there in every state (the button's own words, beside the row's name with `line_noted`, a line under the row in every state, a tooltip) and passes after six seconds, faded in and out, unless what it says is still going on; a control whose words change is one width in every language.

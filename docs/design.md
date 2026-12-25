@@ -6,7 +6,7 @@ Mado has one window, the settings, and an item in the menu bar. What it does hap
 
 ## Rules
 
-- **Calm.** One accent, orchid, for what is on, chosen, or the one thing a page waits on (Allow, Update to x). A page of many of the same control (a field a shortcut) draws them quiet.
+- **Calm.** One accent, rose, for what is on, chosen, or the one thing a page waits on (Allow, Update to x). A page of many of the same control (a field a shortcut) draws them quiet.
 - **Everything fits.** Every section shows all it has without scrolling at the window's size; the page scrolls only for a window made shorter. A section that would not fit is drawn another way: the 20 actions are a palette of tiles under one hero, not 20 rows, and the snap areas stand side by side, not a row each.
 - **Nothing jumps.** What appears, goes, opens, closes, grows, moves, fills or turns does so over a moment, with the pattern its neighbors use (Motion). A jump is a bug. A window Mado moves is the one exception: macOS moves it over a moment where its app has the command, Mado's own settings window is carried over the same moment, and elsewhere a window goes to its place at once (`docs/platform.md`).
 - **A press moves nothing.** A press on a button, a switch, a choice or a tile changes what is in its own place and nothing else: no row, card, panel, pill or the page under it grows, shrinks or moves, by any amount, in any direction. What a press has to say goes into room that is there in every state: the button's own words ("Checking…" on Updates' button), the empty room beside a row's name on the name's own line (`line_noted` in `settings.rs`), a line that is under its row in every state, a mark in the empty space before a switch, a tooltip. Such a note goes after a while, fading where it stands (`passing`): Updates' "Up to date." and its link to the release's notes stand beside the name for six seconds (`NOTE_FOR`), faded in and out over 400 ms, and so do what a shortcut's press says under the hero's field and the mark of a refused Open at login. The fade out runs its whole 400 ms from the frame that starts it: the system wakes a timer up to a tenth of its wait late, to gather wakeups, and a fade timed from the note's first drawing was cut to a frame or two. A note of something still going on, a download's progress, stays while it goes on, and so does one of a state that is still so, a shortcut the system would not hold. A control whose words change with its state is one width in every state and every language (Every language). A line that came under a row after a press, and a pill that took the width of its new words, moved the card and everything under it; at a press that reads as unfinished. Checked by a picture before the press and after it (`docs/probing.md`, A press, checked).
@@ -36,14 +36,14 @@ A card is a shade off the page: the muted color at 40% in the light appearance, 
 
 ### The accent
 
-Mado wears **orchid** and has no setting for it: a menu bar app with one window wears one (`look::ACCENT`). Orchid is the studio's hue at 318 in OKLCH, at the studio's lightness for an accent:
+Mado wears **rose** and has no setting for it: a menu bar app with one window wears one (`look::ACCENT`). Rose is the studio's hue at 0 in OKLCH, at the studio's lightness for an accent:
 
 | | Base | Hover | Active |
 |---|---|---|---|
-| Light | `#845293` | `#7E4C8D` | `#724181` |
-| Dark | `#C498D2` | `#D1A4DF` | `#B78BC4` |
+| Light | `#9C4A66` | `#954360` | `#893856` |
+| Dark | `#DA93A9` | `#E79FB5` | `#CC879C` |
 
-White is drawn on the light shade, the ink on the dark one. A link is the hover shade in the light appearance and the base in the dark. Orchid's dark shade is the icon's filled pane.
+White is drawn on the light shade, the ink on the dark one. A link is the hover shade in the light appearance and the base in the dark. The icon's filled pane is the same hue, clearer (`#f999ba`).
 
 ## The type
 
@@ -59,9 +59,9 @@ Sizes, in points: a section's name 15 semibold; a row's name 13; text in a contr
 
 ## The app icon
 
-The studio's manner (the cream ground with a fifth of the accent in it, navy lines, one amber stroke), drawn in `scripts/icon/icon.html` and rendered by `scripts/make-icon.sh --menubar`. No violet spark: the spark is the mark of a model at work, and Mado has none.
+The studio's manner (the cream ground with a clear pink in it, `#f9c6d3` to `#f1a8b8`, navy lines, one amber stroke), drawn in `scripts/icon/icon.html` and rendered by `scripts/make-icon.sh --menubar`. No violet spark: the spark is the mark of a model at work, and Mado has none.
 
-- **The subject is a window shrunk to its left half**: a white sheet in a navy frame, its title bar with three navy dots, orchid's dark shade under the title bar to the frame, standing on the left half of where it was. The whole window it was stays as a faint navy outline (28%), and one amber arrow points back from there to the half: a window Mado placed, and the size it changed. The frame and the arrow have the weights of the icon before it (2.8 and 4.2 in the 100-unit box). Below 32 pixels the dots go, the arrow is navy, and the frame thickens.
+- **The subject is a window shrunk to its left half**: a white sheet in a navy frame, its title bar with three navy dots, the pink under the title bar to the frame, standing on the left half of where it was. The whole window it was stays as a faint navy outline (28%), and one amber arrow points back from there to the half: a window Mado placed, and the size it changed. The frame and the arrow have the weights of the icon before it (2.8 and 4.2 in the 100-unit box). Below 32 pixels the dots go, the arrow is navy, and the frame thickens.
 - **The menu bar's image is the same drawing in one color**: the half solid, the outline of where it was at 40% (a template image keeps its alpha, and the system tints it), and the arrow. The candidate draws it whole (`template`), where the earlier ones were a silhouette with one feature cut out.
 - **Tried and dropped**: the window with its left pane in orchid and the spark in its title bar, the icon before this one (the spark says a model is at work, and a filled pane says less of a window that changed its size); the window in thirds (at 32 pixels the three panes read as a table); and, without the spark, a window in quarters with an arrow into the top left, a double arrow for resizing, a hooked arrow for Restore, a round window (丸窓) and two panes sliding over each other. The candidates before this one are in the page's `CANDIDATES`.
 

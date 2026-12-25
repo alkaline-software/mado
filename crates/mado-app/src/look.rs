@@ -18,10 +18,10 @@ pub struct Accent {
     pub link: [&'static str; 2],
 }
 
-/// Mado wears orchid, the studio's accent at hue 318 (`docs/design.md`,
+/// Mado wears rose, the studio's accent at hue 0 (`docs/design.md`,
 /// The accent), and has no setting for it: a menu bar app with one window
-/// wears one. Its dark shade is the icon's pane.
-pub const ACCENT: Accent = Accent { light: ["#845293", "#7E4C8D", "#724181"], dark: ["#C498D2", "#D1A4DF", "#B78BC4"], link: ["#7E4C8D", "#C498D2"] };
+/// wears one. It is the icon's color.
+pub const ACCENT: Accent = Accent { light: ["#9C4A66", "#954360", "#893856"], dark: ["#DA93A9", "#E79FB5", "#CC879C"], link: ["#954360", "#DA93A9"] };
 
 /// What is drawn on the accent: white on the light appearance's shade,
 /// the ink on the dark one's.

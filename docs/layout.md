@@ -20,7 +20,7 @@ crates/mado-app/           the window
   src/settings.rs            the settings window: General, Actions (the shortcuts' hero and palette, the snap areas), About
   src/widgets.rs             the shared drawing: choice_pill, key_caps, key_text, tip, page_in, Motion
   src/menu.rs                the app's own list (the language), in and out in motion
-  src/look.rs fonts.rs       the appearance and the orchid accent; the faces carried
+  src/look.rs fonts.rs       the appearance and the rose accent; the faces carried
   src/assets.rs i18n.rs      the icons built in; the window's words in eight languages
   src/sys.rs                 every call to the system, a body for each; the Mac's in sys/
   src/sys/                   ax.rs, place.rs, hotkeys.rs, keys.rs, snap.rs, footprint.rs, status_item.rs
