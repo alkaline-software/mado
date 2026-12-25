@@ -14,6 +14,7 @@ mod assets;
 mod csd;
 mod fonts;
 mod i18n;
+mod licenses;
 mod look;
 mod mado;
 mod menu;

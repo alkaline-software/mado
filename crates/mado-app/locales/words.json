@@ -350,6 +350,15 @@
     "de": "Erlaubt Mado, die Fenster anderer Apps zu bewegen und ihre Größe zu ändern.",
     "es": "Permite a Mado mover y redimensionar las ventanas de otras apps."
   },
+  "Licenses": {
+    "zh-Hans": "许可声明",
+    "zh-Hant": "授權聲明",
+    "ja": "ライセンス",
+    "ko": "라이선스",
+    "fr": "Licences",
+    "de": "Lizenzen",
+    "es": "Licencias"
+  },
   "Light": {
     "zh-Hans": "浅色",
     "zh-Hant": "淺色",
