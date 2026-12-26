@@ -48,6 +48,8 @@ pub struct Mado {
     pub(crate) language_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(crate) ignored_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(crate) before: Option<FocusHandle>,
+    /// The apps to choose from, on their way.
+    pub(crate) asking: Option<Task<()>>,
     pub(crate) scrollers: Rc<Scrollers>,
     /// Something that went wrong, said over the page in the settings for a while.
     pub(crate) notice: Option<Notice>,
@@ -158,6 +160,7 @@ impl Mado {
             language_at: Rc::default(),
             ignored_at: Rc::default(),
             before: None,
+            asking: None,
             scrollers: Rc::default(),
             notice: None,
             memory,
@@ -217,7 +220,7 @@ impl Mado {
     /// A page or a place of the system's opened, or a word where nothing takes it.
     pub(crate) fn open(&mut self, what: &str, cx: &mut Context<Self>) {
         if !crate::sys::open(what) {
-            self.say(tf("Nothing here opens {what}.", &[("what", &what)]), cx);
+            self.say(tf("No app on this computer opens {what}", &[("what", &what)]), cx);
         }
     }
 
@@ -250,7 +253,7 @@ impl Mado {
         let memory = self.memory.clone();
         if action.tiles() {
             let pointer = crate::sys::pointer();
-            let task = cx.background_executor().spawn(async move { crate::sys::tile_windows(action, &screens, &memory, pointer) });
+            let task = cx.background_executor().spawn_with_priority(Priority::High, async move { crate::sys::tile_windows(action, &screens, &memory, pointer) });
             cx.spawn(async move |this, cx| {
                 if let Err(why) = task.await {
                     let _ = this.update(cx, |this, cx| this.refused_move(action, why, cx));
@@ -260,7 +263,8 @@ impl Mado {
             return;
         }
         let own = self.memory.clone();
-        let task = cx.background_executor().spawn(async move { crate::sys::place_front(action, &screens, &memory) });
+        // Ahead of what else waits there: the person's finger is on the key.
+        let task = cx.background_executor().spawn_with_priority(Priority::High, async move { crate::sys::place_front(action, &screens, &memory) });
         cx.spawn(async move |this, cx| {
             let mut done = task.await;
             let mut settling = None;

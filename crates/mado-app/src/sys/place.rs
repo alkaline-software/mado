@@ -116,11 +116,8 @@ pub fn pointer() -> (f64, f64) {
     (p.x, top - p.y)
 }
 
-/// Where a window is and how big, if it says.
 fn frame_of(window: &Element) -> Option<Rect> {
-    let (x, y) = window.position()?;
-    let (w, h) = window.size()?;
-    Some(Rect::new(x, y, w, h))
+    window.frame()
 }
 
 /// A window put at `r` by its two calls, in the order that keeps covered
@@ -182,50 +179,91 @@ fn command(action: Action) -> Option<Command> {
     })
 }
 
-/// The menu items found for each app's commands, kept: a search walks
-/// the app's menus, a question an item.
-static ITEMS: std::sync::OnceLock<Mutex<std::collections::HashMap<(i32, Command), Element>>> = std::sync::OnceLock::new();
+/// Every command there is.
+const COMMANDS: [Command; 7] = [Command::Arrow(123), Command::Arrow(124), Command::Arrow(125), Command::Arrow(126), Command::Letter("F"), Command::Letter("C"), Command::Letter("R")];
 
-/// The app's menu item for a command, searched from its last menu back
-/// (the Window menu is near the end).
-fn find_item(app: &Element, c: Command) -> Option<Element> {
-    fn search(el: &Element, c: Command, depth: u32) -> Option<Element> {
-        if depth > 5 {
-            return None;
-        }
-        for k in el.children() {
-            let named = k.number("AXMenuItemCmdModifiers") == Some(FN_CONTROL)
-                && match c {
-                    Command::Arrow(key) => k.number("AXMenuItemCmdVirtualKey") == Some(key as f64),
-                    Command::Letter(l) => k.string("AXMenuItemCmdChar").as_deref() == Some(l),
-                };
-            if named {
-                return Some(k);
-            }
-            if let Some(f) = search(&k, c, depth + 1) {
-                return Some(f);
-            }
-        }
-        None
+/// The menu items found for each app's commands, kept: a search walks the app's menus, a question an item. One walk finds them all, and an app whose menus have none is kept as that for a minute, or until it next comes to the front (`came_forward`): it was walked again at every press.
+static ITEMS: std::sync::OnceLock<Mutex<std::collections::HashMap<i32, Found>>> = std::sync::OnceLock::new();
+
+struct Found {
+    items: Vec<(Command, Element)>,
+    at: std::time::Instant,
+}
+
+impl Found {
+    /// The app has none, and was asked lately: one still starting makes its menus in a moment.
+    fn none(&self) -> bool {
+        self.items.is_empty() && self.at.elapsed() < Duration::from_secs(60)
     }
-    let bar = app.element("AXMenuBar").ok()?;
-    bar.children().into_iter().rev().find_map(|menu| search(&menu, c, 0))
+
+    fn of(&self, c: Command) -> Option<Element> {
+        self.items.iter().find(|(f, _)| *f == c).map(|(_, item)| item.clone())
+    }
+}
+
+fn items() -> std::sync::MutexGuard<'static, std::collections::HashMap<i32, Found>> {
+    ITEMS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An app came to the front: one found with no command may have made its menus since, and what is kept of the apps that are gone goes.
+pub fn came_forward(pid: i32) {
+    extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    // 0 sends nothing, and asks whether the process is there.
+    items().retain(|&p, found| unsafe { kill(p, 0) } == 0 && !(p == pid && found.items.is_empty()));
+}
+
+/// The app's menu items for the commands, searched from its last menu back (the Window menu is near the end). They are all in the one menu. None where there is none to find and a question went unanswered: that says nothing of the app.
+fn find_items(app: &Element) -> Option<Vec<(Command, Element)>> {
+    fn search(items: Vec<Element>, depth: u32, found: &mut Vec<(Command, Element)>, whole: &mut bool) {
+        for k in items {
+            let said = k.values(["AXMenuItemCmdModifiers", "AXMenuItemCmdVirtualKey", "AXMenuItemCmdChar", "AXChildren"]);
+            *whole &= said.answered();
+            if said.number(0) == Some(FN_CONTROL) {
+                let named = COMMANDS.into_iter().find(|c| match c {
+                    Command::Arrow(key) => said.number(1) == Some(*key as f64),
+                    Command::Letter(l) => said.string(2).as_deref() == Some(*l),
+                });
+                if let Some(c) = named.filter(|c| found.iter().all(|(f, _)| f != c)) {
+                    found.push((c, k));
+                }
+            }
+            if depth < 5 && found.len() < COMMANDS.len() {
+                search(said.elements(3), depth + 1, found, whole);
+            }
+        }
+    }
+    let (mut found, mut whole) = (Vec::new(), true);
+    let menus = app.element("AXMenuBar").ok()?.values(["AXChildren"]);
+    whole &= menus.answered();
+    for menu in menus.elements(0).into_iter().rev() {
+        let items = menu.values(["AXChildren"]);
+        whole &= items.answered();
+        search(items.elements(0), 0, &mut found, &mut whole);
+        if !found.is_empty() {
+            break;
+        }
+    }
+    (whole || !found.is_empty()).then_some(found)
 }
 
 /// The command chosen in the app's menu: the item kept from before, else
-/// found and kept; one that no longer takes a press is looked for again.
+/// found and kept; one that no longer takes a press is looked for again. An item the app has off now (a window of one size, an app not in front) takes the press, does nothing and says nothing, and the window then stood a fifth of a second waiting for a motion that never came: it is asked first.
 fn choose(app: &Element, pid: i32, c: Command) -> bool {
-    let items = ITEMS.get_or_init(Default::default);
-    let kept = items.lock().unwrap_or_else(|e| e.into_inner()).get(&(pid, c)).cloned();
-    if kept.is_some_and(|item| item.press()) {
-        return true;
+    let kept = items().get(&pid).map(|found| (found.none(), found.of(c)));
+    let off = |item: &Element| item.bool("AXEnabled") == Some(false);
+    match kept {
+        Some((true, _)) => return false,
+        Some((_, Some(item))) if off(&item) => return false,
+        Some((_, Some(item))) if item.press() => return true,
+        _ => {}
     }
-    let Some(item) = find_item(app, c) else { return false };
-    let pressed = item.press();
-    if pressed {
-        items.lock().unwrap_or_else(|e| e.into_inner()).insert((pid, c), item);
-    }
-    pressed
+    let Some(all) = find_items(app) else { return false };
+    let found = Found { items: all, at: std::time::Instant::now() };
+    let item = found.of(c);
+    items().insert(pid, found);
+    item.is_some_and(|item| !off(&item) && item.press())
 }
 
 /// A window moved by its app's own command for `action`, and the frame it
@@ -403,14 +441,15 @@ pub fn front(action: Action, screens: &[Screen], memory: &Mutex<Memory>, own: bo
         super::log(format_args!("{}: no window in {:?}: {e}", action.key(), app.pid()));
         if e == API_DISABLED { Refused::NotTrusted } else { Refused::NoWindow }
     })?;
-    if window.bool("AXFullScreen") == Some(true) {
+    let said = window.values(["AXFullScreen", "AXRole", "AXPosition", "AXSize"]);
+    if said.bool(0) == Some(true) {
         return Err(Refused::FullScreen);
     }
     // A sheet moves with its window, and is not one to place.
-    if window.string("AXRole").as_deref() == Some("AXSheet") {
+    if said.string(1).as_deref() == Some("AXSheet") {
         return Err(Refused::NoWindow);
     }
-    let before = frame_of(&window).ok_or(Refused::Unreadable)?;
+    let before = said.frame(2, 3).ok_or(Refused::Unreadable)?;
     let id = window.window_id();
     let plan = memory.plan(id, action, before, screens).ok_or(Refused::NothingToDo)?;
     // A half, the whole screen, the middle or Restore: by the app's own
@@ -489,14 +528,15 @@ pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer:
     for pid in pids {
         let Some(app) = Element::app(pid) else { continue };
         for w in app.windows() {
-            if w.string("AXSubrole").as_deref() != Some("AXStandardWindow") || w.bool("AXMinimized") == Some(true) || w.bool("AXFullScreen") == Some(true) {
+            let said = w.values(["AXSubrole", "AXMinimized", "AXFullScreen", "AXPosition", "AXSize"]);
+            if said.string(0).as_deref() != Some("AXStandardWindow") || said.bool(1) == Some(true) || said.bool(2) == Some(true) {
                 continue;
             }
             let id = w.window_id();
             if !shown.contains(&(pid, id)) {
                 continue;
             }
-            let Some(frame) = frame_of(&w) else { continue };
+            let Some(frame) = said.frame(3, 4) else { continue };
             if layout::screen_of(&frame, screens) == Some(here) {
                 found.push((app.clone(), w, id, frame));
             }

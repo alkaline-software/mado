@@ -199,6 +199,8 @@ pub fn open(mado: WeakEntity<Mado>, cx: &mut App) {
             return;
         }
     }
+    crate::sys::forget_names();
+    m.update(cx, |m, _| m.asking = None);
     let bounds = Bounds::centered(None, size(SETTINGS_W, SETTINGS_H), cx);
     let titlebar = if cfg!(target_os = "macos") {
         TitlebarOptions { title: Some(t("Settings").into()), appears_transparent: true, traffic_light_position: Some(point(px(17.), px(19.))) }
@@ -557,7 +559,11 @@ impl Mado {
                     .lights_or(light, active, theme.sidebar_accent.opacity(0.6), theme.sidebar_accent)
                     // A press on a section is not a drag of the window.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // A list that came in as the press was made belongs to the page left.
+                        if this.menus.open.is_some() {
+                            this.menu_close(window, cx);
+                        }
                         if this.settings_section != key {
                             this.settings_section = key;
                             this.settings_scroll.set_offset(point(px(0.), px(0.)));
@@ -1068,7 +1074,7 @@ impl Mado {
             .child(small_pill("about-notes", "icons/file-text.svg", t("Release Notes"), Press::Quiet, false, &theme).h(px(28.)).on_click(|_, _, cx| open_page(&update::release_page(update::current_version()), cx)))
             .child(small_pill("about-licenses", "icons/book-open.svg", t("Licenses"), Press::Quiet, false, &theme).h(px(28.)).on_click(cx.listener(|this, _, _, cx| {
                 if !crate::licenses::show() {
-                    this.say(tf("Nothing here opens {what}.", &[("what", &"licenses.txt")]), cx);
+                    this.say(tf("No app on this computer opens {what}", &[("what", &"licenses.txt")]), cx);
                 }
             })));
         // The button's words are where the update stands: "Check for
@@ -1198,20 +1204,28 @@ impl Mado {
         self.toggle_menu("language", self.language_at.get(), false, entries, window, cx);
     }
 
-    /// The apps running that a person sees, and those ignored already, running or not, by their names.
+    /// The apps running that a person sees, and those ignored already, running or not, by their names: asked off the main thread, and the list opens as they are in. A second press before that takes the first back.
     fn toggle_ignored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut entries: Vec<Entry> = Vec::new();
-        if !self.menus.is_open("ignored") {
-            let picture = |png: Option<Vec<u8>>| Sign::App(png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png))));
-            entries.extend(crate::sys::running_apps(34.).into_iter().map(|(id, name, icon)| Entry { chosen: self.cfg.ignores(&id), sign: picture(icon), id: id.into(), label: name.into(), apart: false }));
-            for id in &self.cfg.ignored {
-                if entries.iter().all(|e| *e.id != **id) {
-                    entries.push(Entry { sign: picture(crate::sys::app_icon(id, 34.)), label: crate::sys::app_name(id).into(), id: id.clone().into(), chosen: true, apart: false });
-                }
-            }
-            entries.sort_by_key(|e| e.label.to_lowercase());
+        if self.menus.is_open("ignored") {
+            return self.menu_close(window, cx);
         }
-        self.toggle_menu("ignored", self.ignored_at.get(), true, entries, window, cx);
+        if self.asking.take().is_some() {
+            return;
+        }
+        let section = self.settings_section;
+        let ignored = self.cfg.ignored.clone();
+        let asked = cx.background_executor().spawn_with_priority(Priority::High, async move { crate::sys::app_choices(&ignored, 34.) });
+        self.asking = Some(cx.spawn_in(window, async move |this, cx| {
+            let choices = asked.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.asking = None;
+                if this.settings_section != section {
+                    return;
+                }
+                let entries = choices.into_iter().map(|(id, name, png)| Entry { chosen: this.cfg.ignores(&id), sign: Sign::App(png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)))), id: id.into(), label: name.into(), apart: false }).collect();
+                this.toggle_menu("ignored", this.ignored_at.get(), true, entries, window, cx);
+            });
+        }));
     }
 
     /// A press on a pill that drops a list: it opens, or, open, closes. The list has the keyboard while it is open, and what had it before has it back.

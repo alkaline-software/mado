@@ -554,25 +554,24 @@ pub fn carry_front(_x: f64, _y: f64) {}
 
 // -- the apps to leave alone ------------------------------------------------------
 
-/// The apps running that a person sees, each its bundle id, its name and its
-/// icon, a PNG `px` pixels square; an app's icon and its name by its bundle id,
-/// running or not. On the main thread. Elsewhere none.
+/// The apps running that a person sees and those of `chosen` that do not run,
+/// each its bundle id, its name and its icon, a PNG `px` pixels square: off
+/// the main thread. An app's name by its bundle id, running or not, kept
+/// until the settings are opened anew. Elsewhere none.
 #[cfg(target_os = "macos")]
-pub fn running_apps(px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
-    apps::running(px)
+pub fn app_choices(chosen: &[String], px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
+    apps::choices(chosen, px)
 }
 #[cfg(not(target_os = "macos"))]
-pub fn running_apps(_px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
+pub fn app_choices(_chosen: &[String], _px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
     Vec::new()
 }
 #[cfg(target_os = "macos")]
-pub fn app_icon(id: &str, px: f64) -> Option<Vec<u8>> {
-    apps::icon(id, px)
+pub fn forget_names() {
+    apps::forget_names()
 }
 #[cfg(not(target_os = "macos"))]
-pub fn app_icon(_id: &str, _px: f64) -> Option<Vec<u8>> {
-    None
-}
+pub fn forget_names() {}
 #[cfg(target_os = "macos")]
 pub fn app_name(id: &str) -> String {
     apps::name(id)
@@ -653,6 +652,7 @@ pub fn front_apps() -> (Option<FrontApp>, futures::channel::mpsc::UnboundedRecei
         let n = unsafe { n.as_ref() };
         let app = n.userInfo().and_then(|info| info.objectForKey(unsafe { NSWorkspaceApplicationKey })).and_then(|a| a.downcast::<NSRunningApplication>().ok());
         if let Some(app) = app {
+            place::came_forward(app.processIdentifier());
             let _ = tx.unbounded_send(of(&app));
         }
     });

@@ -9,6 +9,7 @@
 5. **Nothing left behind.** The outline of a drag goes even when the system never says the button was let go, and a window on its way is let arrive when Mado quits.
 6. **Restore finds a screen.** A window whose display was unplugged comes back on one that is there.
 7. **New icons**, the studio's own, and hovers that fade. An update never puts your choices back.
+8. **Restore answers at once**, as does a shortcut in an app with no Move & Resize of its own.
 
 ## v0.1.5
 

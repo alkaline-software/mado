@@ -55,11 +55,8 @@ pub fn note_enhanced(change: impl FnOnce(&mut Vec<Named>)) {
     }
 }
 
-/// The apps the Dock shows, Mado apart: each one's bundle id, its name, and
-/// its icon as a PNG `px` pixels square. An app with no bundle id cannot be
-/// told apart from another, and one that runs twice is one. On the main
-/// thread, as the list opens.
-pub fn running(px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
+/// The apps the Dock shows, Mado apart, and those of `chosen` that do not run, by their names: each one's bundle id, its name, and its icon as a PNG `px` pixels square. An app with no bundle id cannot be told apart from another, and one that runs twice is one. Off the main thread: with every icon drawn it takes two frames, and five the first time.
+pub fn choices(chosen: &[String], px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
     let me = std::process::id() as i32;
     let mut out: Vec<(String, String, Option<Vec<u8>>)> = Vec::new();
     for a in NSWorkspace::sharedWorkspace().runningApplications().iter() {
@@ -72,19 +69,42 @@ pub fn running(px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
             out.push((id, name, a.icon().and_then(|i| png(&i, px))));
         }
     }
+    for id in chosen {
+        if out.iter().all(|(o, ..)| o != id) {
+            out.push((id.clone(), name(id), icon(id, px)));
+        }
+    }
+    out.sort_by_key(|(_, name, _)| name.to_lowercase());
     out
 }
 
 /// An installed app's icon by its bundle id, running or not.
-pub fn icon(bundle_id: &str, px: f64) -> Option<Vec<u8>> {
+fn icon(bundle_id: &str, px: f64) -> Option<Vec<u8>> {
     let workspace = NSWorkspace::sharedWorkspace();
     let path = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?.path()?;
     png(&workspace.iconForFile(&path), px)
 }
 
+/// The names `name` found, for as long as the settings are open: they are drawn at every frame, and each is two questions to the system.
+static NAMES: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
+
+/// The settings are open anew: an app may have come, gone or been renamed.
+pub fn forget_names() {
+    *NAMES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// An installed app's name by its bundle id, running or not, as the Finder
 /// shows it; the id itself where the Mac has no such app now.
 pub fn name(bundle_id: &str) -> String {
+    if let Some(name) = NAMES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|n| n.get(bundle_id)) {
+        return name.clone();
+    }
+    let name = look_name_up(bundle_id);
+    NAMES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(bundle_id.into(), name.clone());
+    name
+}
+
+fn look_name_up(bundle_id: &str) -> String {
     let id = NSString::from_str(bundle_id);
     if let Some(name) = NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).firstObject().and_then(|a| a.localizedName()) {
         return name.to_string();

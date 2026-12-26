@@ -10,7 +10,7 @@
 
 use std::ffi::c_void;
 
-use objc2_foundation::{NSNumber, NSString};
+use objc2_foundation::{NSArray, NSNumber, NSString};
 
 pub type Ref = *mut c_void;
 
@@ -42,12 +42,14 @@ extern "C" {
     fn AXUIElementCreateSystemWide() -> Ref;
     fn AXUIElementCreateApplication(pid: i32) -> Ref;
     fn AXUIElementCopyAttributeValue(element: Ref, attribute: Ref, value: *mut Ref) -> i32;
+    fn AXUIElementCopyMultipleAttributeValues(element: Ref, attributes: Ref, options: u32, values: *mut Ref) -> i32;
     fn AXUIElementSetAttributeValue(element: Ref, attribute: Ref, value: Ref) -> i32;
     fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
     fn AXUIElementGetPid(element: Ref, pid: *mut i32) -> i32;
     fn AXUIElementCopyElementAtPosition(element: Ref, x: f32, y: f32, out: *mut Ref) -> i32;
     fn AXUIElementPerformAction(element: Ref, action: Ref) -> i32;
     fn AXValueCreate(kind: u32, value: *const c_void) -> Ref;
+    fn AXValueGetTypeID() -> usize;
     fn AXValueGetValue(value: Ref, kind: u32, out: *mut c_void) -> bool;
 }
 
@@ -206,6 +208,93 @@ pub fn frame_on_screen(pid: i32) -> Option<mado_core::layout::Rect> {
     shown().into_iter().find(|w| w.pid == pid).map(|w| w.frame)
 }
 
+/// What an element said to several questions asked as one (`Element::values`), by their places.
+pub struct Said(Option<Value>);
+
+impl Said {
+    /// Whether it answered at all: an app that is busy may not in time.
+    pub fn answered(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Held by the list: no longer than it.
+    fn at(&self, i: usize) -> Option<Ref> {
+        let all = self.0.as_ref()?;
+        if i as isize >= unsafe { CFArrayGetCount(all.0) } {
+            return None;
+        }
+        Some(unsafe { CFArrayGetValueAtIndex(all.0, i as isize) }).filter(|r| !r.is_null())
+    }
+
+    pub fn string(&self, i: usize) -> Option<String> {
+        string(self.at(i)?)
+    }
+
+    pub fn bool(&self, i: usize) -> Option<bool> {
+        bool(self.at(i)?)
+    }
+
+    pub fn number(&self, i: usize) -> Option<f64> {
+        number(self.at(i)?)
+    }
+
+    pub fn elements(&self, i: usize) -> Vec<Element> {
+        self.at(i).map(elements).unwrap_or_default()
+    }
+
+    /// The frame of a window asked for its `AXPosition` and `AXSize`, at these places. One with no answer is another kind of value there, an error, and gives no frame.
+    pub fn frame(&self, position: usize, size: usize) -> Option<mado_core::layout::Rect> {
+        let ((x, y), (w, h)) = (point(self.at(position)?)?, extent(self.at(size)?)?);
+        Some(mado_core::layout::Rect::new(x, y, w, h))
+    }
+}
+
+fn string(v: Ref) -> Option<String> {
+    let obj = unsafe { &*(v as *const objc2::runtime::AnyObject) };
+    obj.downcast_ref::<NSString>().map(|s| s.to_string())
+}
+
+fn bool(v: Ref) -> Option<bool> {
+    unsafe {
+        if CFGetTypeID(v) == CFBooleanGetTypeID() {
+            return Some(CFBooleanGetValue(v));
+        }
+    }
+    let obj = unsafe { &*(v as *const objc2::runtime::AnyObject) };
+    obj.downcast_ref::<NSNumber>().map(|n| n.boolValue())
+}
+
+fn number(v: Ref) -> Option<f64> {
+    let obj = unsafe { &*(v as *const objc2::runtime::AnyObject) };
+    obj.downcast_ref::<NSNumber>().map(|n| n.doubleValue())
+}
+
+fn elements(v: Ref) -> Vec<Element> {
+    if unsafe { CFGetTypeID(v) } != unsafe { CFArrayGetTypeID() } {
+        return Vec::new();
+    }
+    let n = unsafe { CFArrayGetCount(v) };
+    (0..n)
+        .filter_map(|i| {
+            let r = unsafe { CFArrayGetValueAtIndex(v, i) };
+            (!r.is_null()).then(|| {
+                unsafe { AXUIElementSetMessagingTimeout(r, TIMEOUT) };
+                Element(unsafe { CFRetain(r) })
+            })
+        })
+        .collect()
+}
+
+fn point(v: Ref) -> Option<(f64, f64)> {
+    let mut p = CGPoint::default();
+    (unsafe { CFGetTypeID(v) == AXValueGetTypeID() && AXValueGetValue(v, VALUE_POINT, &mut p as *mut CGPoint as *mut c_void) }).then_some((p.x, p.y))
+}
+
+fn extent(v: Ref) -> Option<(f64, f64)> {
+    let mut s = CGSize::default();
+    (unsafe { CFGetTypeID(v) == AXValueGetTypeID() && AXValueGetValue(v, VALUE_SIZE, &mut s as *mut CGSize as *mut c_void) }).then_some((s.w, s.h))
+}
+
 /// An owned reference to an Accessibility element: an app or a window.
 pub struct Element(Ref);
 
@@ -303,49 +392,24 @@ impl Element {
         self.list("AXWindows")
     }
 
-    /// The elements under this one: a menu bar's menus, a menu's items.
-    pub fn children(&self) -> Vec<Element> {
-        self.list("AXChildren")
+    fn list(&self, attribute: &str) -> Vec<Element> {
+        self.copy(attribute).map(|v| elements(v.0)).unwrap_or_default()
     }
 
-    fn list(&self, attribute: &str) -> Vec<Element> {
-        let Ok(v) = self.copy(attribute) else { return Vec::new() };
-        if unsafe { CFGetTypeID(v.0) } != unsafe { CFArrayGetTypeID() } {
-            return Vec::new();
-        }
-        let n = unsafe { CFArrayGetCount(v.0) };
-        (0..n)
-            .filter_map(|i| {
-                let r = unsafe { CFArrayGetValueAtIndex(v.0, i) };
-                (!r.is_null()).then(|| {
-                    unsafe { AXUIElementSetMessagingTimeout(r, TIMEOUT) };
-                    Element(unsafe { CFRetain(r) })
-                })
-            })
-            .collect()
+    /// Several attributes in one question. Each is a trip to the app and back: a window's place and size were two, a menu's item four. One the app has no answer for is nothing here, as asked alone.
+    pub fn values<const N: usize>(&self, attributes: [&str; N]) -> Said {
+        let names = NSArray::from_retained_slice(&attributes.map(NSString::from_str));
+        let mut out: Ref = std::ptr::null_mut();
+        let err = unsafe { AXUIElementCopyMultipleAttributeValues(self.0, objc2::rc::Retained::as_ptr(&names) as Ref, 0, &mut out) };
+        Said((err == 0 && !out.is_null()).then(|| Value(out)))
     }
 
     pub fn string(&self, attribute: &str) -> Option<String> {
-        let v = self.copy(attribute).ok()?;
-        let obj = unsafe { &*(v.0 as *const objc2::runtime::AnyObject) };
-        obj.downcast_ref::<NSString>().map(|s| s.to_string())
+        string(self.copy(attribute).ok()?.0)
     }
 
     pub fn bool(&self, attribute: &str) -> Option<bool> {
-        let v = self.copy(attribute).ok()?;
-        unsafe {
-            if CFGetTypeID(v.0) == CFBooleanGetTypeID() {
-                return Some(CFBooleanGetValue(v.0));
-            }
-        }
-        let obj = unsafe { &*(v.0 as *const objc2::runtime::AnyObject) };
-        obj.downcast_ref::<NSNumber>().map(|n| n.boolValue())
-    }
-
-    pub fn number(&self, attribute: &str) -> Option<f64> {
-        let v = self.copy(attribute).ok()?;
-        let obj = unsafe { &*(v.0 as *const objc2::runtime::AnyObject) };
-        obj.downcast_ref::<NSNumber>().map(|n| n.doubleValue())
+        bool(self.copy(attribute).ok()?.0)
     }
 
     /// The element pressed, as a click on it: a menu's item chosen.
@@ -360,17 +424,9 @@ impl Element {
         unsafe { AXUIElementSetAttributeValue(self.0, as_ref(&attr), v) == 0 }
     }
 
-    /// Where the window's top left is, in the API's points.
-    pub fn position(&self) -> Option<(f64, f64)> {
-        let v = self.copy("AXPosition").ok()?;
-        let mut p = CGPoint::default();
-        unsafe { AXValueGetValue(v.0, VALUE_POINT, &mut p as *mut CGPoint as *mut c_void) }.then_some((p.x, p.y))
-    }
-
-    pub fn size(&self) -> Option<(f64, f64)> {
-        let v = self.copy("AXSize").ok()?;
-        let mut s = CGSize::default();
-        unsafe { AXValueGetValue(v.0, VALUE_SIZE, &mut s as *mut CGSize as *mut c_void) }.then_some((s.w, s.h))
+    /// Where a window is and how big, in the API's points, if it says.
+    pub fn frame(&self) -> Option<mado_core::layout::Rect> {
+        self.values(["AXPosition", "AXSize"]).frame(0, 1)
     }
 
     pub fn set_position(&self, x: f64, y: f64) -> bool {

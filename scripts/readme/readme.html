@@ -30,7 +30,7 @@ const KEYS = 'system-ui, -apple-system, sans-serif';
 const CJK = '"Songti SC", "LXGW WenKai", serif';
 
 const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d');
 const icon = new Image();
 // From a file the icon would taint the canvas, and no frame could be read
 // back: the renderer hands it in as data (ICON).
@@ -196,6 +196,22 @@ function hair(x1, y1, x2, y2, color, w = 1.6) {
   ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
 }
 
+// What fades is drawn whole on a sheet of its own, and the sheet laid down paler: windows drawn paler one by one show through each other, and WebKit draws what has a shadow at full strength whatever the alpha.
+const sheet = document.createElement('canvas');
+function faded(alpha, paint) {
+  if (alpha <= 0) return;
+  if (alpha >= 1) return paint();
+  sheet.width = canvas.width; sheet.height = canvas.height;
+  const page = ctx;
+  ctx = sheet.getContext('2d');
+  ctx.setTransform(page.getTransform());
+  paint();
+  ctx = page;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha;
+  ctx.drawImage(sheet, 0, 0);
+  ctx.restore();
+}
+
 function header() {
   if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, 78, 66, 84, 84);
   ctx.fillStyle = INK; ctx.font = `400 54px ${SERIF}`; ctx.textBaseline = 'alphabetic';
@@ -330,9 +346,9 @@ function draw(t) {
   const n = notes(t), w = web(t);
   const notesDrawn = () => windowSketch(n, SAGE, 'notes', 'Notes');
   const webDrawn = () => windowSketch(w, SLATE, 'web', 'Browser');
-  ctx.save(); ctx.globalAlpha = windowsAlpha(t);
-  if (webInFront(t)) { notesDrawn(); webDrawn(); } else { webDrawn(); notesDrawn(); }
-  ctx.restore();
+  faded(windowsAlpha(t), () => {
+    if (webInFront(t)) { notesDrawn(); webDrawn(); } else { webDrawn(); notesDrawn(); }
+  });
   drawFootprint(footprint(t));
   list(t);
   arrow(pointer(t), holding(t));

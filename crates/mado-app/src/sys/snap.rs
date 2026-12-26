@@ -53,6 +53,9 @@ struct Drag {
     at: Rect,
     tries: u32,
     tried: Instant,
+    /// When the cursor had first gone `AWAY` with the window where it was, and when the window was last asked.
+    far: Option<Instant>,
+    asked: Instant,
     moving: bool,
     /// The cursor has gone `AWAY` from the press, and the window was given
     /// back its size if it was Mado's to give.
@@ -142,6 +145,10 @@ fn find(x: f64, y: f64) -> Option<(Element, u64, Rect)> {
     Some((w.clone(), w.window_id(), frame))
 }
 
+/// How long after the cursor went `AWAY` a window that moves with it surely has moved, and how often one that has not is asked after that.
+const STARTING: Duration = Duration::from_millis(300);
+const NOW_AND_THEN: Duration = Duration::from_millis(100);
+
 /// How long nothing is heard of a drag over an area before the button is
 /// asked about.
 const QUIET: Duration = Duration::from_millis(400);
@@ -207,7 +214,7 @@ fn run(events: &mpsc::Receiver<Ev>, state: &Arc<SnapState>, news: &UnboundedSend
                     Some((w, id, f)) => (Some(w), id, f),
                     None => (None, 0, Rect::default()),
                 };
-                drag = Some(Drag { from: (x, y), window, id, start, at: start, tries: 1, tried: Instant::now(), moving: false, away: false, still: false, area: None, screens });
+                drag = Some(Drag { from: (x, y), window, id, start, at: start, tries: 1, tried: Instant::now(), far: None, asked: Instant::now(), moving: false, away: false, still: false, area: None, screens });
             }
             Ev::Drag { x, y } => {
                 let Some(d) = drag.as_mut() else { continue };
@@ -227,6 +234,14 @@ fn run(events: &mpsc::Receiver<Ev>, state: &Arc<SnapState>, news: &UnboundedSend
                 if d.still {
                     continue;
                 }
+                // A drag that has gone a way and moved no window is one of something in it (words chosen, a file carried): the app is asked now and then, where each move of the pointer asked it.
+                if !d.moving && (x - d.from.0).hypot(y - d.from.1) >= AWAY {
+                    let far = d.far.get_or_insert_with(Instant::now).elapsed();
+                    if far > STARTING && d.asked.elapsed() < NOW_AND_THEN {
+                        continue;
+                    }
+                }
+                d.asked = Instant::now();
                 let Some(now) = d.window.as_ref().and_then(place::frame) else { continue };
                 d.at = now;
                 let snapping = state.how.lock().map(|h| h.clone()).unwrap_or_default();

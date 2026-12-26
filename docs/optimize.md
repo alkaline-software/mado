@@ -8,6 +8,8 @@ About keeping Mado fast and light: the three aims of a pass, how one is done, an
 - **Measured before and after,** with a stopwatch in a copy or a throwaway test, taken out when done (`docs/probing.md`, Measuring). The numbers go in the log.
 - **Incremental.** A pass reads the log's last entry and looks only at what changed since the commit it names, plus anything it left for later. With no entry, the pass covers everything.
 - **A row's call runs once a row a frame,** and a lookup made at every frame is answered from memory: the app's own writes go into the memory as they go to the disk, and the disk is looked at no more than every half second for another process's write.
+- **A question to the system is timed as it is met,** once in a turn of the run loop. Asked again at once, AppKit answers from what it keeps for the turn: the running apps read 0.15 ms that way and cost 8 ms at each press.
+- **What the person's finger waits for runs at the person's priority.** A thread of one's own starts at the default one, behind every build on the Mac.
 - **A path is a name, not a look at the disk.** Whatever the path's root once did to the disk is done once a run.
 
 ## A pass
@@ -24,6 +26,39 @@ About keeping Mado fast and light: the three aims of a pass, how one is done, an
 ## Log
 
 Newest first.
+
+### v0.1.6, 2026-12-27: the fourth pass
+
+Covered `bec7966..592ae67` and the commit that adds this entry: gpui 0.3.0 and the toolkit 1.1.0, the sign that a window was not moved, the apps to ignore in the settings, what is put back after a crash, the menus, the studio's icons and motion. And what the first pass left, which a probe can try now that it moves the windows of an app made for it (`MADO_ONLY`).
+
+Looked at: a shortcut from its press to the window's motion, part by part, on an app with macOS's Move & Resize and one without, behind the others and in front; a drag that moves its window and one that does not; the walk of every running app's menus; the picker of apps and what the settings ask at a frame; memory over 90 openings of the settings and at rest; the binary. Measured in dev builds with a stopwatch, old and new turn about, on a Mac busy with other builds (load 80 to 156): each figure is a median, with the 10th and 90th percentile.
+
+| What | Before | After |
+|---|---|---|
+| A shortcut whose command the app has off (Restore; an app not in front), press to placed (20) | 216 ms (208 to 223) | 3 to 6 ms (1.8 to 7.8) |
+| A shortcut in an app with no Move & Resize: the walk of its menus, at every press | 16 to 26 ms (Emaki, Spark, Onyx, Toki; one reading each) | once |
+| A shortcut in an app with no menus at all, press to placed (42) | 4.7 ms (2.4 to 11.3) | 3.1 ms (1.7 to 8.0) |
+| The first use of each of the seven commands in an app | a walk each, 11 to 32 ms | one walk for all, 12 to 24 ms |
+| What a drag of words asks their app in 2.4 s (120 moves) | 120 questions of two trips | 42 of one |
+| The main thread held as the picker of apps opens | 26 to 30 ms | none |
+| The release's binary | 25.5 MB | 18.4 MB |
+
+- **A command that is off takes the press and does nothing.** Mado waited 200 ms for a window that would not move, then put it itself. Restore was so every time the system had no size of its own to go back to. The item is asked first whether it is on, 0.1 ms. In front, the same 16 moves of 20 glide as before, setting off about 26 to 55 ms after the press.
+- **One walk of an app's menus finds all seven commands**, an item a question where it was four, and that an app has none is kept for a minute or until it next comes to the front. A walk that a busy app left unanswered is never kept as that.
+- **A drag that moves no window** asks ten times a second once it is clear that it does not. A window that sets off late is still seen and snapped, tried by a script.
+- **The names of the ignored apps were asked of the system at every frame** of the settings, 0.1 ms an app and 39 ms the first time. They are kept while the settings are open.
+- **Two SVG engines were linked in**, ours for the menu's pictures beside the one gpui has; and the program is linked as one (`lto = "fat"`, one codegen unit), with 4.4 GB of memory at the most.
+
+Left as it is:
+
+- From the press to the window known and its frame read: 0.75 ms (0.70 to 0.81), and 0.70 ms now. From there to a glide's first step is the app's own drawing.
+- A shortcut pressed again on a window already in its place waits the same 200 ms, unseen; the next press waits for it.
+- Memory, the release's build in a bundle: 12 MB at rest with the settings never opened, no idle wakeups, 0.0%. After 5, 30 and 90 openings of the settings, 66 MB in a bare dev build, 32 of them the Dock's icon, which a bundle does not decode.
+
+Left for later:
+
+- v0.1.5's binary was 16.9 MB. What has come since is the new toolkit's for the most part: gpui's image decoders and the toolkit's editor among it, used or not. It is upstream's.
+- A shortcut and a drag as the system tells of them were not timed: a probe copy has neither. From the hot key to `Mado::run` is one message to the main thread.
 
 ### v0.1.5, 2026-12-09: the third pass
 
