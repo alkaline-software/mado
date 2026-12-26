@@ -16,6 +16,8 @@ use mado_core::layout::{Memory, Plan, Rect, Screen};
 use mado_core::shortcut::Shortcut;
 
 #[cfg(target_os = "macos")]
+mod apps;
+#[cfg(target_os = "macos")]
 mod ax;
 #[cfg(target_os = "macos")]
 mod hotkeys;
@@ -30,13 +32,27 @@ mod footprint;
 #[cfg(target_os = "macos")]
 mod snap;
 
+/// Whether this copy is a script's, with a home of its own: it holds no
+/// shortcut, watches no drag, ends no other copy, writes nothing in the
+/// person's defaults, and moves no window but its own and those of the app
+/// `MADO_ONLY` names.
+pub fn probe() -> bool {
+    static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PROBE.get_or_init(|| std::env::var_os("MADO_HOME").is_some_and(|h| !h.is_empty()))
+}
+
 /// A line in `~/Library/Logs/mado-dev.log`, in debug builds only: what a
-/// shortcut did, for a dev build being tried.
+/// shortcut did, for a dev build being tried. A probe copy writes in its own
+/// home (`dev.log`).
 pub fn log(line: std::fmt::Arguments) {
     if cfg!(debug_assertions) {
         use std::io::Write as _;
-        let Some(dir) = dirs::home_dir() else { return };
-        let path = dir.join("Library/Logs/mado-dev.log");
+        let path = if probe() {
+            mado_core::paths::root().join("dev.log")
+        } else {
+            let Some(dir) = dirs::home_dir() else { return };
+            dir.join("Library/Logs/mado-dev.log")
+        };
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
             let _ = writeln!(f, "{}.{:03} {line}", t.as_secs() % 100_000, t.subsec_millis());
@@ -67,8 +83,11 @@ pub enum Refused {
     NoWindow,
     /// A window in full screen is the system's to place.
     FullScreen,
-    /// It is where the action would put it, or there is nowhere to go.
+    /// There is nowhere to go: one display, or nothing to restore.
     NothingToDo,
+    /// It was asked to go and stayed where it was: a window of a fixed
+    /// size, or one its app will not have moved.
+    Stuck,
     /// The window would not say where it is.
     Unreadable,
     /// The window in front is Mado's own: moved on the main thread
@@ -80,6 +99,41 @@ pub enum Refused {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Elsewhere,
 }
+
+impl Refused {
+    /// Whether there is a window that was not moved, to show so on.
+    pub fn of_a_window(self) -> bool {
+        matches!(self, Refused::FullScreen | Refused::NothingToDo | Refused::Stuck | Refused::Unreadable)
+    }
+}
+
+/// Where the window in front is, off the main thread; Mado's own on it.
+/// Elsewhere none.
+#[cfg(target_os = "macos")]
+pub fn front_frame() -> Option<Rect> {
+    place::front_frame()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn front_frame() -> Option<Rect> {
+    None
+}
+
+/// The moves under way let come to their end, at quit. Elsewhere none.
+#[cfg(target_os = "macos")]
+pub fn finish_moves() {
+    place::finish()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn finish_moves() {}
+
+/// What a Mado that ended in the middle of a move left changed in another
+/// app, put back: once, at launch, off the main thread. Elsewhere nothing.
+#[cfg(target_os = "macos")]
+pub fn put_back() {
+    place::enhanced_given_back()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn put_back() {}
 
 /// The window in front moved as `action` asks, off the main thread: each
 /// step is a question to another app. Elsewhere it refuses.
@@ -132,6 +186,21 @@ pub fn mark_windows_menu(title: &str) {
 #[cfg(not(target_os = "macos"))]
 pub fn mark_windows_menu(_title: &str) {}
 
+/// The app's menu titled `title` made the system's Help menu, which has a
+/// search of every menu at its head. As `mark_windows_menu`.
+#[cfg(target_os = "macos")]
+pub fn mark_help_menu(title: &str) {
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    let menu = app.mainMenu().and_then(|m| m.itemWithTitle(&objc2_foundation::NSString::from_str(title))).and_then(|i| i.submenu());
+    if let Some(menu) = menu {
+        app.setHelpMenu(Some(&menu));
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn mark_help_menu(_title: &str) {}
+
 /// Every window on a screen tiled by `action` (rows, columns, a grid), off
 /// the main thread: the screen the window in front is on, else the one
 /// under the pointer. How many windows were placed comes back. Elsewhere
@@ -175,6 +244,15 @@ pub fn left_button_down() -> bool {
 }
 #[cfg(not(target_os = "macos"))]
 pub fn left_button_down() -> bool {
+    false
+}
+/// Whether Esc is held, which gives such a drag up.
+#[cfg(target_os = "macos")]
+pub fn escape_down() -> bool {
+    place::escape_down()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn escape_down() -> bool {
     false
 }
 #[cfg(target_os = "macos")]
@@ -413,6 +491,8 @@ pub enum Footprint {
     /// it is given and nothing showed, else from a little inside it.
     Show(Rect, Option<Rect>),
     Hide,
+    /// Shaken over a window that was not moved, and gone.
+    Refuse(Rect),
 }
 
 /// The drags watched, once: what the footprint should show comes down the
@@ -433,10 +513,125 @@ pub fn footprint(news: Footprint) {
     match news {
         Footprint::Show(r, from) => footprint::show(&r, from.as_ref()),
         Footprint::Hide => footprint::hide(),
+        Footprint::Refuse(r) => footprint::refuse(&r),
     }
 }
 #[cfg(not(target_os = "macos"))]
 pub fn footprint(_news: Footprint) {}
+
+/// A probe's hand on a window (`snap::pretend`), and the footprint's window
+/// as a picture. Elsewhere nothing.
+#[cfg(target_os = "macos")]
+pub fn pretend_drag(what: &str, x: f64, y: f64) {
+    snap::pretend(what, x, y);
+}
+#[cfg(not(target_os = "macos"))]
+pub fn pretend_drag(_what: &str, _x: f64, _y: f64) {}
+#[cfg(target_os = "macos")]
+pub fn shoot_footprint(path: &std::path::Path) -> Result<(), String> {
+    shoot(footprint::number().ok_or("no footprint shows")?, path)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn shoot_footprint(_path: &std::path::Path) -> Result<(), String> {
+    Err("there is no footprint here".into())
+}
+/// Whether the footprint stands on the screen.
+#[cfg(target_os = "macos")]
+pub fn footprint_shows() -> bool {
+    footprint::number().is_some()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn footprint_shows() -> bool {
+    false
+}
+/// The window of `MADO_ONLY`'s app put somewhere, as a hand carries it.
+#[cfg(target_os = "macos")]
+pub fn carry_front(x: f64, y: f64) {
+    place::carry_front(x, y);
+}
+#[cfg(not(target_os = "macos"))]
+pub fn carry_front(_x: f64, _y: f64) {}
+
+// -- the apps to leave alone ------------------------------------------------------
+
+/// The apps running that a person sees, each its bundle id, its name and its
+/// icon, a PNG `px` pixels square; an app's icon and its name by its bundle id,
+/// running or not. On the main thread. Elsewhere none.
+#[cfg(target_os = "macos")]
+pub fn running_apps(px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
+    apps::running(px)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn running_apps(_px: f64) -> Vec<(String, String, Option<Vec<u8>>)> {
+    Vec::new()
+}
+#[cfg(target_os = "macos")]
+pub fn app_icon(id: &str, px: f64) -> Option<Vec<u8>> {
+    apps::icon(id, px)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn app_icon(_id: &str, _px: f64) -> Option<Vec<u8>> {
+    None
+}
+#[cfg(target_os = "macos")]
+pub fn app_name(id: &str) -> String {
+    apps::name(id)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn app_name(id: &str) -> String {
+    id.into()
+}
+
+/// The window hears of the pointer only where the window is what the
+/// pointer is over. AppKit sends every move to the active window, wherever
+/// the pointer is, and what opens from another app's menu bar icon (a
+/// calendar, a list) does not take that from it: with the pointer on such
+/// a panel, what lay under it in the window lit up and showed its label.
+/// The window server is asked which window is in front at that point, of
+/// any app. When it is not this one the window is told once that the
+/// pointer is far outside it, and nothing more until it is back. A move
+/// with a button down is another event, and a drag goes on.
+#[cfg(target_os = "macos")]
+pub fn hover_only_in_sight() {
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow};
+    use objc2_foundation::NSPoint;
+    use std::ptr::NonNull;
+    thread_local! {
+        /// The window last told so, by its number.
+        static TOLD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    }
+    let seen = block2::RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        let as_it_is = event.as_ptr();
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return as_it_is };
+        let event = unsafe { event.as_ref() };
+        let Some(window) = event.window(mtm) else { return as_it_is };
+        let (ours, at) = (window.windowNumber(), window.convertPointToScreen(event.locationInWindow()));
+        if NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(at, 0, mtm) == ours {
+            TOLD.set(0);
+            return as_it_is;
+        }
+        if TOLD.replace(ours) == ours {
+            return std::ptr::null_mut();
+        }
+        let out = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::MouseMoved,
+            NSPoint::new(-10000., -10000.),
+            event.modifierFlags(),
+            event.timestamp(),
+            ours,
+            None,
+            0,
+            0,
+            0.,
+        );
+        out.map_or(as_it_is, Retained::autorelease_return)
+    });
+    // Kept for as long as the app runs.
+    std::mem::forget(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::MouseMoved, &seen) });
+}
+#[cfg(not(target_os = "macos"))]
+pub fn hover_only_in_sight() {}
 
 /// The app in front: its bundle id and its name.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -567,9 +762,10 @@ pub fn has_font_family(_name: &str) -> Option<bool> {
     None
 }
 
-/// Open a file or a link with the app the system gives it.
-pub fn open(target: &str) {
-    let _ = opener::open(target);
+/// Open a file or a link with the app the system gives it: whether one took
+/// it.
+pub fn open(target: &str) -> bool {
+    opener::open(target).is_ok()
 }
 
 /// The Dock icon, for a bare binary run from `target/`. A bundle carries
@@ -682,9 +878,13 @@ pub fn own_language() -> Option<String> {
 }
 
 /// Give the app a language of its own (a bundle's code, `zh-Hans`), or
-/// none, to follow the system's.
+/// none, to follow the system's. A probe copy's choice is its settings'
+/// alone: the defaults are the person's.
 #[cfg(target_os = "macos")]
 pub fn set_own_language(code: Option<&str>) {
+    if probe() {
+        return;
+    }
     languages::set_own(code);
 }
 #[cfg(not(target_os = "macos"))]
@@ -707,11 +907,15 @@ fn ns_view(window: &gpui::Window) -> Option<&objc2_app_kit::NSView> {
 /// is still there and still captures a window of the caller's own.
 #[cfg(target_os = "macos")]
 pub fn shoot_window(window: &gpui::Window, path: &std::path::Path) -> Result<(), String> {
+    let native = ns_view(window).and_then(|v| v.window()).ok_or("the view has no window")?;
+    shoot(native.windowNumber() as u32, path)
+}
+
+/// One of the app's own windows by its number.
+#[cfg(target_os = "macos")]
+fn shoot(number: u32, path: &std::path::Path) -> Result<(), String> {
     use std::ffi::{c_char, c_void, CString};
     use std::os::unix::ffi::OsStrExt;
-
-    use objc2_app_kit::NSView;
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     #[repr(C)]
     struct Rect {
@@ -733,10 +937,6 @@ pub fn shoot_window(window: &gpui::Window, path: &std::path::Path) -> Result<(),
         fn CFRelease(obj: *mut c_void);
     }
 
-    let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return Err("not an AppKit window".into()) };
-    let view = unsafe { (handle.ns_view.as_ptr() as *const NSView).as_ref() }.ok_or("no view")?;
-    let number = view.window().ok_or("the view has no window")?.windowNumber();
     let bytes = path.as_os_str().as_bytes();
     unsafe {
         // RTLD_DEFAULT, then: no rectangle (the window's own bounds),
@@ -750,7 +950,7 @@ pub fn shoot_window(window: &gpui::Window, path: &std::path::Path) -> Result<(),
         // `MADO_SHOT_FRAME=1` keeps what the system draws around the
         // window, its shadow and its rim.
         let framing = if std::env::var_os("MADO_SHOT_FRAME").is_some() { 0 } else { 1 };
-        let image = capture(null, 1 << 3, number as u32, framing);
+        let image = capture(null, 1 << 3, number, framing);
         if image.is_null() {
             return Err("the window could not be captured".into());
         }

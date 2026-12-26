@@ -25,7 +25,7 @@ Each is here because breaking it crashed the app or brought back a fixed bug. Th
 - **One shortcut does one thing.** Given to an action, it is taken from the one that had it, and the row says so (`Config::set_shortcut`). (`docs/placing.md`)
 - **Every word a person sees goes through `i18n::t`** (or `tf`) and is in `locales/words.json` in every language, the core's action names and refusals included; `cargo test -p mado-app` fails otherwise. (`docs/design.md`, Languages)
 - **Every button is a pill with an icon** (`widgets::choice_pill`, `small_pill`), and every key shown is on caps (`widgets::key_caps`, `key_text`, `tip`).
-- **Every icon the code names is carried** in `assets/icons/`; `cargo test -p mado-app` fails otherwise.
+- **Every icon the code names is carried**, by `crates/icons` or, for the actions' pictures and the pointer, `assets/icons/`; `cargo test -p mado-app` fails otherwise.
 - **Every child process starts through `mado_core::process::command`**, never `Command::new`, and every call to the system lives in `sys.rs` or its modules, each with a body for every system.
 - **One copy of gpui.** It is 0.3.0 from crates.io, with what the studio changed in `vendor/gpui/` patched in by the root's `[patch.crates-io]`; every manifest says `gpui = "0.3.0"`, and another version or a git source makes a second copy nothing is built against. Changes go in `vendor/gpui/` or `vendor/gpui-component/`, marked `(Studio addition.)`, listed in the folder's `UPSTREAM.md` and taken back to the standards, whose copies these are, byte for byte. Rust is the version in `rust-toolchain.toml`. Build from the root, never inside `vendor/`.
 - **Nothing personal is in the repository**: no signing identity, no credential, no path under one person's home.

@@ -1,6 +1,6 @@
 //! The settings: defaults, then `~/.alkaline/mado/config.json`, then the
-//! environment. Loading never fails; a file that does not parse is the
-//! defaults. Every field has a default, so a file written by an older
+//! environment. Loading never fails: a value that cannot be read is left at
+//! its default by itself (`paths::read_as`). Every field has a default, so a file written by an older
 //! version, or edited by hand with a field missing, still loads; a field
 //! no version reads now (`windows`, the gaps and the sizes a press again
 //! stepped through, `app.animate` from when moves could be put at once) is passed over, and left out once the file is
@@ -93,7 +93,7 @@ impl Config {
     }
 
     fn on_disk() -> Config {
-        paths::read_json(&paths::config_file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        paths::read_as(&paths::config_file())
     }
 
     /// Change the file on disk. It starts from the file, not from `load`,
@@ -103,6 +103,18 @@ impl Config {
         change(&mut cfg);
         paths::ensure_dirs()?;
         paths::write_json(&paths::config_file(), &serde_json::to_value(&cfg)?)
+    }
+
+    /// An app left alone, or no longer.
+    pub fn ignore(&mut self, id: &str, on: bool) {
+        self.ignored.retain(|i| i != id);
+        if on {
+            self.ignored.push(id.to_string());
+        }
+    }
+
+    pub fn ignores(&self, id: &str) -> bool {
+        self.ignored.iter().any(|i| i == id)
     }
 
     /// The shortcut an action has: the person's, or its default. A text

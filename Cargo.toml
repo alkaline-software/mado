@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mado-core", "crates/mado-app"]
+members = ["crates/mado-core", "crates/mado-app", "crates/icons"]
 # The vendored crates are workspaces of their own; see each UPSTREAM.md.
 exclude = ["vendor"]
 

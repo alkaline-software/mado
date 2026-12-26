@@ -11,6 +11,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
@@ -25,8 +26,8 @@ use mado_core::update;
 
 use crate::i18n::{phrase, t, tf, weave};
 use crate::mado::{Escape, Mado, OpenSettings, Outcome};
-use crate::menu::Entry;
-use crate::widgets::{choice_pill, kanji, key_caps, page_in, small_pill, swallow_click, tip, wordmark, Press};
+use crate::menu::{struck, Answers, Entry, Sign, Struck};
+use crate::widgets::{chosen, choice_pill, hover_layer, kanji, key_caps, lit, mix, next_frame, page_in, run, small_pill, swallow_click, tip, weighted, wordmark, Glide, Lights as _, Press, SLIDE};
 
 /// The window's size as it opens, and the least it is dragged to. It is
 /// never narrower than it opens: the rows are laid out for that width,
@@ -60,6 +61,10 @@ const CARD_R: Pixels = px(12.);
 /// takes to come and to go (`passing`).
 pub const NOTE_FOR: Duration = Duration::from_secs(6);
 const NOTE_FADE: Duration = Duration::from_millis(400);
+/// How long a word over the page stands: what went wrong takes longer to read.
+const NOTICE_FOR: Duration = Duration::from_secs(8);
+/// The window fading into a new language.
+const LANG_FADE: Duration = Duration::from_millis(240);
 pub const SETTINGS_CONTEXT: &str = "Settings";
 
 /// The sections in the rail's order: key, name, icon. Actions, the two
@@ -157,8 +162,8 @@ fn snap_picture(what: Snapped, theme: &gpui_component::Theme) -> AnyElement {
         .child(div().absolute().top_0().left_0().right_0().h(px(BAR)).bg(theme.foreground.opacity(0.06)))
         .child(at(div(), plate).rounded(px(4.)).border_1().border_color(theme.primary.opacity(0.55)).bg(theme.primary.opacity(0.16)))
         .children(lit.into_iter().map(|r| at(div(), r).bg(theme.primary)))
-        .child(div().absolute().left(px(px_)).top(px(py_)).child(pointer("icons/pointer-halo.svg", white())))
-        .child(div().absolute().left(px(px_)).top(px(py_)).child(pointer("icons/pointer.svg", black())))
+        .child(div().absolute().left(px(px_)).top(px(py_)).child(pointer("icons/mac-pointer-halo.svg", white())))
+        .child(div().absolute().left(px(px_)).top(px(py_)).child(pointer("icons/mac-pointer.svg", black())))
         // The menu bar's strip and a lit side reach the corners.
         .child(crate::widgets::round_corners(px(8.), card_ground_seen(theme), Some(theme.foreground.opacity(0.16))))
         .into_any_element()
@@ -172,6 +177,7 @@ pub struct SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::widgets::drawing(window, cx);
         let focus = self.focus.clone();
         match self.mado.upgrade() {
             Some(m) => m.update(cx, |m, cx| m.render_settings(focus, window, cx)),
@@ -231,7 +237,12 @@ pub fn open(mado: WeakEntity<Mado>, cx: &mut App) {
                 // have changed in System Settings meanwhile.
                 let watched = weak.clone();
                 cx.observe_window_activation(window, move |_, window, cx| {
-                    if window.is_window_active() {
+                    if !window.is_window_active() {
+                        // Left with a shortcut waiting for its keys, the
+                        // wait is over: none of Mado's is held while it
+                        // lasts, and in the other app they did nothing.
+                        let _ = watched.update(cx, |m, cx| m.stop_recording(cx));
+                    } else {
                         let _ = watched.update(cx, |m, cx| {
                             m.check_trust(cx);
                             m.check_system_tiling(cx);
@@ -253,7 +264,7 @@ pub fn open(mado: WeakEntity<Mado>, cx: &mut App) {
                 m.check_trust(cx);
             });
             let _ = handle.update(cx, |_, window, _| {
-                if std::env::var_os("MADO_GO").is_some() {
+                if crate::sys::probe() {
                     crate::sys::keep_on_top(window);
                 }
                 window.activate_window();
@@ -355,13 +366,13 @@ pub(crate) enum Said {
 }
 
 /// A note a press left, fading in where it stands as it is first drawn,
-/// standing `NOTE_FOR`, then fading out over `NOTE_FADE` from the first
+/// standing `stay`, then fading out over `NOTE_FADE` from the first
 /// frame after that; none once it has gone. A frame is asked for at each
 /// end, since nothing else moves then. The fade out is timed from the
 /// frame that starts it: the system wakes a timer of six seconds up to a
 /// tenth of its wait late, to gather wakeups, and a fade timed from the
 /// note's first drawing was cut to a frame or two.
-fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Mado>) -> Option<AnyElement> {
+fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, stay: Duration, cx: &mut Context<Mado>) -> Option<AnyElement> {
     fn wake(wait: Duration, cx: &mut Context<Mado>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
@@ -373,10 +384,10 @@ fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context
     let out = match said.get() {
         Said::New => {
             said.set(Said::Since(now));
-            wake(NOTE_FOR, cx);
+            wake(stay, cx);
             false
         }
-        Said::Since(t) if now.duration_since(t) < NOTE_FOR => false,
+        Said::Since(t) if now.duration_since(t) < stay => false,
         Said::Since(_) => {
             said.set(Said::Going(now));
             wake(NOTE_FADE, cx);
@@ -399,6 +410,10 @@ impl Mado {
             self.ground.set(Some(theme.popover));
             crate::sys::set_window_ground(window, theme.popover.to_rgb());
         }
+        self.scrollers.begin();
+        self.scrollers.name(&self.settings_scroll);
+        // A new language is faded into, rail and page alike, by when it was chosen.
+        let fading = self.lang_at.map(|at| run(at, LANG_FADE)).filter(|(_, moving)| *moving).map(|(t, _)| t);
         let section = self.settings_section;
         let rows = match section {
             "about" => self.about_rows(cx),
@@ -412,12 +427,8 @@ impl Mado {
             "general" => Some(self.language_pill(cx)),
             _ => None,
         };
-        let pick = Rc::new(|this: &mut Self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>| this.settings_pick(what, id, window, cx));
-        let close = Rc::new(|this: &mut Self, cx: &mut Context<Self>| {
-            this.menus.close(cx);
-            cx.notify();
-        });
-        let menu = if self.menus.open.is_some() || self.menus.gone.is_some() { self.menus.render(pick, close, cx) } else { None };
+        let notice = self.notice(cx);
+        let menu = self.menus.render(Answers { pick: Self::menu_picked, light: Self::menu_light, close: Self::menu_close }, &self.scrollers, window, cx);
         div()
             .id("settings-window")
             .key_context(SETTINGS_CONTEXT)
@@ -432,13 +443,27 @@ impl Mado {
             // keys go to the recording (`sys::record_keys`).
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.menus.open.is_some() {
-                    this.menus.close(cx);
-                    cx.notify();
+                    this.menu_close(window, cx);
                 } else {
                     window.remove_window();
                 }
             }))
             .on_action(cx.listener(|_, _: &crate::CloseWindow, window, _| window.remove_window()))
+            // A list open has the keyboard, and nothing under it hears a key.
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                let Some(menu) = &this.menus.open else { return };
+                match struck(&menu.entries, this.menus.lit(), &e.keystroke) {
+                    Struck::Past => return,
+                    Struck::Nothing => {}
+                    Struck::Close => this.menu_close(window, cx),
+                    Struck::Pick(i) => this.menu_picked(i, window, cx),
+                    Struck::To(i) => {
+                        this.menus.light(Some(i), true);
+                        cx.notify();
+                    }
+                }
+                cx.stop_propagation();
+            }))
             // On Shortcuts the arrows go from tile to tile, and Return
             // records the one chosen.
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
@@ -447,24 +472,28 @@ impl Mado {
                 }
             }))
             .on_action(cx.listener(|_, _: &OpenSettings, window, _| window.activate_window()))
+            .child(crate::scroll::router(&self.scrollers, cx.entity_id()))
             .child(
                 h_flex()
                     .size_full()
                     .items_stretch()
-                    // A new language is faded into, rail and page alike.
-                    .with_animation(ElementId::NamedInteger("settings-lang".into(), self.lang_serial as u64), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
+                    .when_some(fading, |d, t| d.opacity(t).child(next_frame()))
                     .child(self.settings_rail(cx))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
+                            // The section's name, and at its right what belongs to
+                            // the whole page; where a language's words leave no room
+                            // for both, that goes under the name whole. Between the
+                            // two is room for a word over the page.
                             .child(
-                                drag_region(h_flex().h(TOP_H).flex_shrink_0().w_full().pl(PAGE_X).pr(PAGE_X + crate::csd::room(window, cx).1).items_center())
-                                    .child(page_in(format!("title-{section}"), div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title)))
-                                    .when_some(aside, |d, a| d.child(div().flex_1()).child(page_in(format!("aside-{section}"), div().child(a)))),
+                                drag_region(h_flex().min_h(TOP_H).flex_wrap().flex_shrink_0().w_full().pl(PAGE_X).pr(PAGE_X + crate::csd::room(window, cx).1).items_center())
+                                    .child(page_in(format!("title-{section}"), h_flex().h(TOP_H).flex_shrink_0().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title)))
+                                    .child(h_flex().flex_1().min_w(px(20.)).h(TOP_H).px(px(16.)).items_center().justify_end().children(notice))
+                                    .when_some(aside, |d, a| d.child(page_in(format!("aside-{section}"), h_flex().h(px(40.)).flex_shrink_0().child(a)))),
                             )
-                            // One pane: the settings have no gesture to route.
                             .child({
                                 v_flex()
                                     .relative()
@@ -480,6 +509,18 @@ impl Mado {
             .into_any_element()
     }
 
+    /// What went wrong, in the room between the section's name and the
+    /// window's right, which is there in every state: two lines at most, and
+    /// the whole of it in its label. It stands a while and goes.
+    fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let danger = cx.theme().danger;
+        let n = self.notice.as_ref()?;
+        let whole = n.words.clone();
+        let words = div().id("notice").min_w_0().line_height(px(15.)).text_ellipsis().line_clamp(2).managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(n.words.clone());
+        let el = h_flex().gap(px(6.)).min_w_0().text_size(px(12.)).text_color(danger).child(Icon::default().path("icons/triangle-alert.svg").with_size(px(14.)).flex_shrink_0()).child(words);
+        passing("notice", el, &n.said, NOTICE_FOR, cx)
+    }
+
     /// The rail of sections, under the traffic lights: an icon and a name
     /// a section, the chosen one on a plate. A section with something
     /// waiting wears a dot in the accent: General while Accessibility is
@@ -493,40 +534,33 @@ impl Mado {
             "about" => self.update.found.is_some(),
             _ => false,
         };
-        let dots: Vec<(&str, Option<(bool, u32)>, bool)> = ["general", "about"].iter().map(|k| (*k, self.motion.presence(&format!("dot-{k}"), waiting(k), cx), waiting(k))).collect();
         drag_region(v_flex().w(RAIL_W).h_full().flex_shrink_0().pt(TOP_H).px(px(10.)).gap(px(2.)).bg(if theme.mode.is_dark() { theme.sidebar } else { theme.muted.opacity(0.5) }).border_r_1().border_color(theme.border))
             .children(SECTIONS.iter().map(|(key, label, icon)| {
                 let active = *key == current;
                 let key: &'static str = key;
-                let dot = dots.iter().find(|(k, _, _)| *k == key).and_then(|(_, moving, on)| {
-                    (*on || moving.is_some()).then(|| {
-                        let d = div().size(px(7.)).rounded_full().bg(theme.primary);
-                        match moving {
-                            Some((coming, n)) => {
-                                let coming = *coming;
-                                d.with_animation(ElementId::Name(format!("dot-{key}-{n}").into()), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element()
-                            }
-                            None => d.into_any_element(),
-                        }
-                    })
-                });
+                let dot = waiting(key);
+                let moving = self.motion.amount(&format!("dot-{key}"), dot, cx);
+                let dot = div().size(px(7.)).flex_shrink_0().rounded_full().bg(theme.primary).opacity(moving.unwrap_or(if dot { 1. } else { 0. })).when(moving.is_some(), |d| d.child(next_frame()));
+                // The chosen one's plate and the pointer's are one ground,
+                // which a press takes from the one to the other.
+                let light = format!("settings-nav-{key}");
+                let there = chosen(&light, active);
                 h_flex()
-                    .id(SharedString::from(format!("settings-nav-{key}")))
+                    .id(SharedString::from(light.clone()))
+                    .relative()
                     .h(px(30.))
                     .px(px(10.))
                     .gap(px(9.))
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(theme.sidebar_accent))
-                    .when(!active, |d| d.hover(|s| s.bg(theme.sidebar_accent.opacity(0.6))))
+                    .lights_or(light, active, theme.sidebar_accent.opacity(0.6), theme.sidebar_accent)
                     // A press on a section is not a drag of the window.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.settings_section != key {
                             this.settings_section = key;
                             this.settings_scroll.set_offset(point(px(0.), px(0.)));
-                            this.menus.close(cx);
                             this.stop_recording(cx);
                             this.say_record(None);
                             let mut ui = crate::ui_state::UiState::load();
@@ -535,9 +569,9 @@ impl Mado {
                         }
                         cx.notify();
                     }))
-                    .child(Icon::default().path(*icon).with_size(px(15.)).text_color(if active { theme.foreground } else { theme.muted_foreground }))
-                    .child(div().flex_1().text_size(px(13.)).when(active, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if active { theme.foreground } else { theme.sidebar_foreground }).child(t(label)))
-                    .children(dot)
+                    .child(Icon::default().path(*icon).with_size(px(15.)).text_color(mix(theme.muted_foreground, theme.foreground, there)))
+                    .child(div().flex_1().min_w_0().text_size(px(13.)).child(weighted(t(label).to_string(), there, theme.foreground, theme.sidebar_foreground)))
+                    .child(dot)
             }))
             .into_any_element()
     }
@@ -571,7 +605,7 @@ impl Mado {
         let refused = self.login_said.clone().and_then(|why| {
             let why = SharedString::from(why);
             let mark = div().id("login-refused").child(Icon::default().path("icons/triangle-alert.svg").with_size(px(15.)).text_color(theme.warning)).managed_tooltip(move |window, cx| tip(why.clone(), window, cx));
-            passing("login-refused", mark, &self.login_said_at, cx)
+            passing("login-refused", mark, &self.login_said_at, NOTE_FOR, cx)
         });
         let login = h_flex().gap(px(10.)).items_center().children(refused).child(login_switch).into_any_element();
         let (shown, swapped) = (self.cfg.menu_bar.shown, self.cfg.menu_bar.swap);
@@ -587,10 +621,8 @@ impl Mado {
             },
             true,
             Rc::new(|this: &mut Self, key, window, cx| {
-                this.cfg.app.appearance = key.to_string();
-                let _ = Config::edit(|c| c.app.appearance = key.to_string());
+                this.keep(|c| c.app.appearance = key.to_string(), cx);
                 crate::look::apply(key, Some(window), cx);
-                cx.notify();
             }),
             cx,
         ));
@@ -611,6 +643,9 @@ impl Mado {
                 ],
                 &theme,
             ),
+            // The menu's Ignore says it of the app in front; here is the
+            // whole of them.
+            group(Some(t("Apps").into()), None, vec![line(t("Ignore").into(), None, self.ignored_pill(cx), &theme)], &theme),
         ]
     }
 
@@ -622,7 +657,7 @@ impl Mado {
         let theme = cx.theme().clone();
         let live = self.cfg.snapping.on;
         let on = self.motion.switch("snapping", live, Rc::new(|this: &mut Self, on, _, cx| this.edit(move |c| c.snapping.on = on, cx)), cx);
-        let fade = self.motion.presence("snap-areas", live, cx);
+        let fade = self.motion.amount("snap-areas", live, cx);
         let area = |what: Snapped, name: &'static str, does: &'static str| {
             v_flex()
                 .flex_1()
@@ -642,11 +677,8 @@ impl Mado {
             .child(area(Snapped::Side, phrase("Left and right edges"), phrase("Halves; near a corner, the top or bottom half")))
             .child(area(Snapped::Corner, phrase("Corners"), phrase("A quarter of the screen")));
         const DIM: f32 = 0.4;
-        let areas = match fade {
-            Some((coming, n)) => areas.with_animation(ElementId::Name(format!("snap-areas-{n}").into()), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { DIM + (1. - DIM) * t } else { 1. - (1. - DIM) * t })).into_any_element(),
-            None => areas.when(!live, |d| d.opacity(DIM)).into_any_element(),
-        };
-        let mut rows = vec![areas];
+        let areas = areas.opacity(DIM + (1. - DIM) * fade.unwrap_or(if live { 1. } else { 0. })).when(fade.is_some(), |d| d.child(next_frame()));
+        let mut rows = vec![areas.into_any_element()];
         rows.extend(self.system_tiling_row(cx));
         group(Some(t("Snap Areas").into()), Some(on), rows, &theme)
     }
@@ -678,10 +710,10 @@ impl Mado {
             .px(px(10.))
             .gap(px(5.))
             .text_size(px(12.))
-            .on_click(|_, window, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
-                crate::sys::open(crate::sys::DESKTOP_SETTINGS);
-            });
+                this.open(crate::sys::DESKTOP_SETTINGS, cx);
+            }));
         // Said in every state: off, it is why it should stay off.
         let said = Some(t("To avoid conflicts, turn off macOS tiling.").into());
         Some(line(t("macOS tiling").into(), said, h_flex().gap(px(10.)).items_center().child(badge).child(open).into_any_element(), &theme))
@@ -720,17 +752,26 @@ impl Mado {
     fn hero(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let action = self.picked;
-        let (from, serial) = self.picked_from;
         let (aw, ah) = (SCREEN_W - SCREEN_PAD * 2., SCREEN_H - SCREEN_BAR - SCREEN_PAD * 2.);
         let place = move |a: Action| {
             let (x, y, w, h) = mado_core::layout::preview(a);
-            (SCREEN_PAD + aw * x as f32, SCREEN_BAR + SCREEN_PAD + ah * y as f32, aw * w as f32, ah * h as f32)
+            [SCREEN_PAD + aw * x as f32, SCREEN_BAR + SCREEN_PAD + ah * y as f32, aw * w as f32, ah * h as f32]
         };
-        let (to_r, from_r) = (place(action), place(from));
+        // Where the plate is seen now, on its way to the action's place from
+        // wherever it was as that was chosen.
+        let seen = |(on, from, run): &(Action, [f32; 4], Glide)| {
+            let (to, t) = (place(*on), run.now());
+            std::array::from_fn::<f32, 4, _>(|i| if run.done() { to[i] } else { from[i] + (to[i] - from[i]) * t })
+        };
+        if self.plate.0 != action {
+            self.plate = (action, seen(&self.plate), Glide::going(0., 1., SLIDE).soft());
+        }
+        let [x, y, w, h] = seen(&self.plate);
+        let sliding = !self.plate.2.done();
         let sign = match action {
             Action::Larger => Some("icons/plus.svg"),
             Action::Smaller => Some("icons/minus.svg"),
-            Action::Restore => Some("icons/undo.svg"),
+            Action::Restore => Some("icons/rotate.svg"),
             Action::NextDisplay => Some("icons/chevron-right.svg"),
             Action::PreviousDisplay => Some("icons/chevron-left.svg"),
             _ => None,
@@ -765,17 +806,7 @@ impl Mado {
                     seam.top(relative(at)).left(relative(from)).w(relative(len)).h(px(1.))
                 }
             }));
-        let at = |d: Div, r: (f32, f32, f32, f32)| d.left(px(r.0)).top(px(r.1)).w(px(r.2)).h(px(r.3));
-        let plate = if serial == 0 {
-            at(plate, to_r).into_any_element()
-        } else {
-            plate
-                .with_animation(ElementId::NamedInteger("hero-plate".into(), serial as u64), Animation::new(crate::widgets::SLIDE).with_easing(ease_out_quint()), move |d, t| {
-                    let l = |a: f32, b: f32| a + (b - a) * t;
-                    d.left(px(l(from_r.0, to_r.0))).top(px(l(from_r.1, to_r.1))).w(px(l(from_r.2, to_r.2))).h(px(l(from_r.3, to_r.3)))
-                })
-                .into_any_element()
-        };
+        let plate = plate.left(px(x)).top(px(y)).w(px(w)).h(px(h)).when(sliding, |d| d.child(next_frame()));
         let screen = div()
             .relative()
             .flex_shrink_0()
@@ -794,7 +825,7 @@ impl Mado {
         // shortcut stays while it is so.
         let words = |l: String| if l.chars().any(|c| matches!(c, '⌘' | '⌥' | '⌃' | '⇧')) { crate::widgets::key_text(&l).into_any_element() } else { l.into_any_element() };
         let said = self.record_said.as_ref().filter(|(a, _)| *a == action).map(|(_, s)| s.clone());
-        let said = said.and_then(|l| passing("record-said", words(l), &self.record_said_at, cx));
+        let said = said.and_then(|l| passing("record-said", words(l), &self.record_said_at, NOTE_FOR, cx));
         let line_under = said.or_else(|| self.refused.contains(&action).then(|| words(t("The system did not take this shortcut.").to_string())));
         let field = self.shortcut_field(action, cx);
         let words = v_flex()
@@ -830,28 +861,18 @@ impl Mado {
         let theme = cx.theme().clone();
         let chosen = self.picked == action;
         let shortcut = self.cfg.shortcut(action);
-        let moving = self.motion.presence(&format!("tile-{}", action.key()), chosen, cx);
-        let ground = (chosen || moving.is_some()).then(|| {
-            let g = div().absolute().inset_0().rounded(px(8.)).bg(theme.primary.opacity(0.16)).border_1().border_color(theme.primary.opacity(0.7));
-            match moving {
-                Some((coming, n)) => g.with_animation(ElementId::Name(format!("tile-{}-{n}", action.key()).into()), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element(),
-                None => g.into_any_element(),
-            }
-        });
-        let ink = if chosen {
-            theme.primary
-        } else if shortcut.is_some() {
-            theme.foreground.opacity(0.85)
-        } else {
-            theme.muted_foreground.opacity(0.5)
-        };
+        // The chosen one's wash and the pointer's are one ground, which a
+        // press takes from the one to the other, and the picture goes with it.
+        let light = format!("tile-{}", action.key());
+        let there = crate::widgets::chosen(&light, chosen);
+        let rest = if shortcut.is_some() { theme.foreground.opacity(0.85) } else { theme.muted_foreground.opacity(0.5) };
+        let ink = mix(rest, theme.primary, there);
         let label: SharedString = match shortcut {
             Some(s) => format!("{} ({s})", t(action.name())).into(),
             None => t(action.name()).to_string().into(),
         };
-        let hover = theme.foreground.opacity(0.06);
         div()
-            .id(SharedString::from(format!("tile-{}", action.key())))
+            .id(SharedString::from(light.clone()))
             .relative()
             .w(px(TILE_W))
             .h(px(TILE_H))
@@ -861,7 +882,9 @@ impl Mado {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .border_1()
+            .border_color(theme.primary.opacity(0.7 * there))
+            .lights_or(light, chosen, theme.foreground.opacity(0.06), theme.primary.opacity(0.16))
             .managed_tooltip(move |window, cx| tip(label.clone(), window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
@@ -875,7 +898,6 @@ impl Mado {
                     this.pick(action, cx);
                 }
             }))
-            .children(ground)
             .child(Icon::default().path(action_icon(action)).w(px(24.)).h(px(16.)).text_color(ink))
             .into_any_element()
     }
@@ -896,27 +918,31 @@ impl Mado {
             }
         };
         let clear = (shortcut.is_some() && !recording).then(|| {
-            let hover = theme.foreground.opacity(0.08);
             div()
                 .id(SharedString::from(format!("clear-{key}")))
+                .relative()
                 .size(px(18.))
                 .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+                .lights(format!("clear-{key}"), theme.foreground.opacity(0.08))
                 .managed_tooltip(|window, cx| tip(t("Clear"), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     this.stop_recording(cx);
-                    this.set_shortcut(action, None);
-                    cx.notify();
+                    this.set_shortcut(action, None, cx);
                 }))
                 .child(Icon::default().path("icons/close.svg").with_size(px(12.)).text_color(theme.muted_foreground))
         });
+        let light = format!("shortcut-{key}");
+        let at_rest = mix(theme.foreground.opacity(0.16), theme.foreground.opacity(0.28), lit(&light));
+        let on = chosen(&light, recording);
         h_flex()
-            .id(SharedString::from(format!("shortcut-{key}")))
+            .id(SharedString::from(light.clone()))
+            .relative()
+            .child(hover_layer(light))
             .w(FIELD_W)
             .h(CONTROL_H)
             .pl(px(10.))
@@ -925,11 +951,10 @@ impl Mado {
             .items_center()
             .rounded(px(8.))
             .border_1()
-            .border_color(if recording { theme.primary } else { theme.foreground.opacity(0.16) })
-            .when(recording, |d| d.bg(theme.primary.opacity(0.06)))
+            .border_color(mix(at_rest, theme.primary, on))
+            .bg(theme.primary.opacity(0.06 * on))
             .text_size(px(12.5))
             .cursor_pointer()
-            .hover(|s| s.border_color(theme.foreground.opacity(0.28)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 if this.recording == Some(action) {
@@ -993,7 +1018,7 @@ impl Mado {
     fn reset_pill(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let off = self.cfg.shortcuts_are_defaults();
-        small_pill("reset-shortcuts", "icons/undo.svg", t("Restore Defaults"), Press::Quiet, off, &theme)
+        small_pill("reset-shortcuts", "icons/rotate.svg", t("Restore Defaults"), Press::Quiet, off, &theme)
             .h(CONTROL_H)
             // A press on it is not a drag of the window's top.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1011,15 +1036,16 @@ impl Mado {
     /// first one is, the pills to the source and the notes, and the updates.
     fn about_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
-        let hover = theme.link;
+        let studio_lit = lit("studio-link");
         let studio = div()
             .id("studio-link")
+            .relative()
             .cursor_pointer()
-            .text_color(theme.foreground)
+            .text_color(mix(theme.foreground, theme.link, studio_lit))
             .text_decoration_1()
-            .text_decoration_color(theme.foreground.opacity(0.35))
-            .hover(move |s| s.text_color(hover).text_decoration_color(hover))
-            .on_click(|_, _, _| crate::sys::open("https://github.com/alkaline-software"))
+            .text_decoration_color(mix(theme.foreground.opacity(0.35), theme.link, studio_lit))
+            .child(hover_layer("studio-link"))
+            .on_click(|_, _, cx| open_page("https://github.com/alkaline-software", cx))
             .child("Alkaline Software")
             .into_any_element();
         let title = v_flex()
@@ -1029,18 +1055,22 @@ impl Mado {
             .pb(px(28.))
             .child(weave(&t("{studio} presents"), vec![("studio", studio)], h_flex().text_size(px(14.)).text_color(theme.muted_foreground).gap(px(0.))))
             // The icon and the name open the source, as the GitHub pill does.
-            .child(div().id("about-icon").mt(px(18.)).cursor_pointer().hover(|s| s.opacity(0.82)).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(img("icon/icon-512.png").size(px(88.))))
-            .child(h_flex().id("about-name").mt(px(6.)).items_center().cursor_pointer().hover(|s| s.opacity(0.82)).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(wordmark("Mado", 42., theme.primary, cx)).when_some(KANJI, |d, k| d.child(kanji(k, 42., theme.primary, cx))))
+            .child(div().id("about-icon").relative().mt(px(18.)).cursor_pointer().opacity(1. - 0.18 * lit("about-icon")).child(hover_layer("about-icon")).on_click(|_, _, cx| open_page(&update::repo_page(), cx)).child(img("icon/icon-512.png").size(px(88.))))
+            .child(h_flex().id("about-name").relative().mt(px(6.)).items_center().cursor_pointer().opacity(1. - 0.18 * lit("about-name")).child(hover_layer("about-name")).on_click(|_, _, cx| open_page(&update::repo_page(), cx)).child(wordmark("Mado", 42., theme.link, cx)).when_some(KANJI, |d, k| d.child(kanji(k, 42., theme.link, cx))))
             .child(div().mt(px(4.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(tf("Version {version}", &[("version", &update::current_version())])));
         let pills = h_flex()
             .w_full()
             .justify_center()
             .pt(px(4.))
             .gap(px(8.))
-            .when_some(SITE, |d, url| d.child(small_pill("about-site", "icons/globe.svg", t("Website"), Press::Quiet, false, &theme).h(px(28.)).on_click(move |_, _, _| crate::sys::open(url))))
-            .child(small_pill("about-source", "icons/github.svg", "GitHub", Press::Quiet, false, &theme).h(px(28.)).on_click(|_, _, _| crate::sys::open(&update::repo_page())))
-            .child(small_pill("about-notes", "icons/file-text.svg", t("Release Notes"), Press::Quiet, false, &theme).h(px(28.)).on_click(|_, _, _| crate::sys::open(&update::release_page(update::current_version()))))
-            .child(small_pill("about-licenses", "icons/book-open.svg", t("Licenses"), Press::Quiet, false, &theme).h(px(28.)).on_click(|_, _, _| crate::licenses::show()));
+            .when_some(SITE, |d, url| d.child(small_pill("about-site", "icons/globe.svg", t("Website"), Press::Quiet, false, &theme).h(px(28.)).on_click(move |_, _, cx| open_page(url, cx))))
+            .child(small_pill("about-source", "icons/github.svg", "GitHub", Press::Quiet, false, &theme).h(px(28.)).on_click(|_, _, cx| open_page(&update::repo_page(), cx)))
+            .child(small_pill("about-notes", "icons/file-text.svg", t("Release Notes"), Press::Quiet, false, &theme).h(px(28.)).on_click(|_, _, cx| open_page(&update::release_page(update::current_version()), cx)))
+            .child(small_pill("about-licenses", "icons/book-open.svg", t("Licenses"), Press::Quiet, false, &theme).h(px(28.)).on_click(cx.listener(|this, _, _, cx| {
+                if !crate::licenses::show() {
+                    this.say(tf("Nothing here opens {what}.", &[("what", &"licenses.txt")]), cx);
+                }
+            })));
         // The button's words are where the update stands: "Check for
         // updates", then "Update to x" once a newer version waits, in one
         // width. What a check or an install found stands beside the row's
@@ -1068,17 +1098,18 @@ impl Mado {
                 Some(div().id("update-said").min_w_0().truncate().managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(w).into_any_element())
             }
             (None, Some(v)) => {
-                let (ink, hover) = (theme.muted_foreground, theme.link);
+                let (ink, notes_lit) = (theme.muted_foreground, lit("update-notes"));
                 Some(
                     div()
                         .id("update-notes")
+                        .relative()
                         .flex_shrink_0()
                         .cursor_pointer()
-                        .text_color(ink)
+                        .text_color(mix(ink, theme.link, notes_lit))
                         .text_decoration_1()
-                        .text_decoration_color(ink.opacity(0.6))
-                        .hover(move |s| s.text_color(hover).text_decoration_color(hover))
-                        .on_click(move |_, _, _| crate::sys::open(&update::release_page(&v)))
+                        .text_decoration_color(mix(ink.opacity(0.6), theme.link, notes_lit))
+                        .child(hover_layer("update-notes"))
+                        .on_click(move |_, _, cx| open_page(&update::release_page(&v), cx))
                         .child(t("Release notes"))
                         .into_any_element(),
                 )
@@ -1087,7 +1118,7 @@ impl Mado {
         };
         let note = match note {
             Some(n) if u.installing => Some(n),
-            Some(n) => passing("update-note", n, &u.said, cx),
+            Some(n) => passing("update-note", n, &u.said, NOTE_FOR, cx),
             None => None,
         };
         let button = if u.installing {
@@ -1106,9 +1137,7 @@ impl Mado {
             "check-updates",
             self.cfg.app.check_updates,
             Rc::new(|this: &mut Self, on, _, cx| {
-                this.cfg.app.check_updates = on;
-                let _ = Config::edit(|c| c.app.check_updates = on);
-                cx.notify();
+                this.keep(move |c| c.app.check_updates = on, cx);
             }),
             cx,
         );
@@ -1121,68 +1150,192 @@ impl Mado {
 
     /// The window's language, at the right of General's name: the
     /// system's, or a language by its flag and letters, in a list that
-    /// drops down.
+    /// drops down. One width for every language it can name: a pick from
+    /// its list changes its words and moves none of its edges.
     fn language_pill(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let chosen = crate::i18n::chosen(&self.cfg.app.language);
-        let (icon, label, picture) = match crate::i18n::CHOICES.iter().find(|(c, _, _)| *c == chosen) {
-            Some((_, flag, letters)) => (*flag, letters.to_string(), true),
-            None => ("icons/globe.svg", t("System").to_string(), false),
+        let chosen = self.language();
+        let (sign, label) = match crate::i18n::CHOICES.iter().find(|(c, _, _)| *c == chosen) {
+            Some((_, flag, letters)) => (img(*flag).w(px(17.)).h(px(12.)).into_any_element(), *letters),
+            None => (Icon::default().path("icons/globe.svg").with_size(px(14.)).into_any_element(), t("System")),
         };
-        let under = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
-        let drawn = under.clone();
-        // One width for every language it can name: a pick from its list
-        // changes its words and moves none of its edges.
-        h_flex()
-            .id("language-pill")
-            .relative()
+        let words = h_flex().gap(px(7.)).items_center().child(sign).child(label);
+        list_pill("language", self.menus.is_open("language"), &self.language_at, words, &theme)
             .w(LANG_W)
             .justify_center()
-            .h(CONTROL_H)
-            .px(px(12.))
-            .gap(px(7.))
-            .items_center()
-            .rounded_full()
-            .border_1()
-            .border_color(theme.foreground.opacity(0.16))
-            .text_size(px(12.5))
-            .cursor_pointer()
-            .hover(|s| s.bg(theme.foreground.opacity(0.06)))
             // A press on it is not a drag of the window's top.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            // Its list drops from under it, wherever in it the press was.
-            .child(canvas(move |b, _, _| drawn.set(b), |_, _, _, _| ()).absolute().inset_0())
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                let at = under.get().bottom_left() + point(px(0.), px(4.));
-                let chosen = crate::i18n::chosen(&this.cfg.app.language);
-                let mut entries = vec![Entry::Choice { id: "system".into(), icon: "icons/globe.svg", label: t("System").into(), picture: false, chosen: chosen == "system" }, Entry::Rule];
-                entries.extend(crate::i18n::CHOICES.iter().map(|(code, flag, letters)| Entry::Choice { id: (*code).into(), icon: flag, label: (*letters).into(), picture: true, chosen: chosen == *code }));
-                this.menus.show("language", at, entries);
-                cx.notify();
-            }))
-            .map(|d| if picture { d.child(img(icon).w(px(17.)).h(px(12.))) } else { d.child(Icon::default().path(icon).with_size(px(14.))) })
-            .child(label)
-            .child(Icon::default().path("icons/chevron-down.svg").with_size(px(12.)).text_color(theme.muted_foreground))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_language(window, cx)))
             .into_any_element()
     }
 
-    fn settings_pick(&mut self, what: &'static str, id: SharedString, _window: &mut Window, cx: &mut Context<Self>) {
-        if what == "language" {
-            let code = id.to_string();
-            self.cfg.app.language = code.clone();
-            let _ = Config::edit(|c| c.app.language = code.clone());
-            // On a Mac the app's own `AppleLanguages` is the setting, which
-            // System Settings writes too.
-            crate::sys::set_own_language(if code == "system" { None } else { crate::i18n::LANGS.iter().find(|(c, _, _)| *c == code).map(|(_, _, bundle)| *bundle).or(Some("en")) });
-            crate::i18n::set(&code);
-            crate::set_app_menus(cx);
-            self.sync();
-            self.lang_serial += 1;
+    /// The pill that names the apps Mado leaves alone and drops the list to
+    /// choose them from.
+    fn ignored_pill(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let mut names: Vec<String> = self.cfg.ignored.iter().map(|id| crate::sys::app_name(id)).collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        let none = names.is_empty();
+        let said: SharedString = if none { t("None|apps").to_string().into() } else { names.join(", ").into() };
+        let whole = said.clone();
+        let words = div().flex_1().min_w_0().truncate().when(none, |d| d.text_color(theme.muted_foreground)).child(said);
+        list_pill("ignored", self.menus.is_open("ignored"), &self.ignored_at, words, &theme)
+            .w(CONTROL_W)
+            .when(!none, |d| d.managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_ignored(window, cx)))
+            .into_any_element()
+    }
+
+    fn language(&self) -> String {
+        crate::i18n::chosen(&self.cfg.app.language)
+    }
+
+    fn toggle_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.language();
+        let system = Entry { id: "system".into(), sign: Sign::Icon("icons/globe.svg"), label: t("System").to_string().into(), chosen: now == "system", apart: false };
+        let others = crate::i18n::CHOICES.iter().enumerate().map(|(i, (code, flag, letters))| Entry { id: (*code).into(), sign: Sign::Flag(flag), label: (*letters).into(), chosen: now == *code, apart: i == 0 });
+        let entries = std::iter::once(system).chain(others).collect();
+        self.toggle_menu("language", self.language_at.get(), false, entries, window, cx);
+    }
+
+    /// The apps running that a person sees, and those ignored already, running or not, by their names.
+    fn toggle_ignored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut entries: Vec<Entry> = Vec::new();
+        if !self.menus.is_open("ignored") {
+            let picture = |png: Option<Vec<u8>>| Sign::App(png.map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png))));
+            entries.extend(crate::sys::running_apps(34.).into_iter().map(|(id, name, icon)| Entry { chosen: self.cfg.ignores(&id), sign: picture(icon), id: id.into(), label: name.into(), apart: false }));
+            for id in &self.cfg.ignored {
+                if entries.iter().all(|e| *e.id != **id) {
+                    entries.push(Entry { sign: picture(crate::sys::app_icon(id, 34.)), label: crate::sys::app_name(id).into(), id: id.clone().into(), chosen: true, apart: false });
+                }
+            }
+            entries.sort_by_key(|e| e.label.to_lowercase());
         }
-        self.menus.close(cx);
-        cx.refresh_windows();
+        self.toggle_menu("ignored", self.ignored_at.get(), true, entries, window, cx);
+    }
+
+    /// A press on a pill that drops a list: it opens, or, open, closes. The list has the keyboard while it is open, and what had it before has it back.
+    fn toggle_menu(&mut self, what: &'static str, at: Option<Bounds<Pixels>>, ticks: bool, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menus.is_open(what) {
+            return self.menu_close(window, cx);
+        }
+        let Some(at) = at else { return };
+        gpui_component::tooltip::hide_tooltips(window, cx);
+        self.before = window.focused(cx);
+        self.menus.show(what, at, ticks, entries);
         cx.notify();
     }
+
+    fn menu_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = self.before.take() {
+            window.focus(&before, cx);
+        }
+        self.menus.close(cx);
+    }
+
+    fn menu_light(&mut self, to: Option<usize>, cx: &mut Context<Self>) {
+        if self.menus.light(to, false) {
+            cx.notify();
+        }
+    }
+
+    /// A row of the open list taken: a language, and the list goes; an app, on or off, and it stays.
+    fn menu_picked(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = &mut self.menus.open else { return };
+        let ticks = menu.ticks;
+        let Some(e) = menu.entries.get_mut(i) else { return };
+        let (id, was) = (e.id.clone(), e.chosen);
+        if ticks {
+            e.chosen = !was;
+            self.ignore(&id, !was, cx);
+            return;
+        }
+        self.menu_close(window, cx);
+        if was {
+            return;
+        }
+        let code = id.to_string();
+        self.keep(|c| c.app.language = code.clone(), cx);
+        // On a Mac the app's own `AppleLanguages` is the setting, which
+        // System Settings writes too.
+        crate::sys::set_own_language(if code == "system" { None } else { crate::i18n::LANGS.iter().find(|(c, _, _)| *c == code).map(|(_, _, bundle)| *bundle).or(Some("en")) });
+        crate::i18n::set(&code);
+        crate::set_app_menus(cx);
+        self.sync();
+        self.lang_at = Some(Instant::now());
+        cx.refresh_windows();
+    }
+}
+
+/// A page opened, from a press that has no view of its own at hand.
+fn open_page(url: &str, cx: &mut App) {
+    crate::mado::get(cx).update(cx, |m, cx| m.open(url, cx));
+}
+
+/// A pill that drops a list: what is chosen, and the mark of a list at its
+/// right, lit under the pointer and while its list is open. It notes where it
+/// is drawn, for the list to hang off it.
+fn list_pill(id: &'static str, open: bool, at: &Rc<Cell<Option<Bounds<Pixels>>>>, words: Div, theme: &gpui_component::Theme) -> Stateful<Div> {
+    let at = at.clone();
+    let light = format!("list-{id}");
+    h_flex()
+        .id(id)
+        .relative()
+        .h(CONTROL_H)
+        .px(px(12.))
+        .gap(px(7.))
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(theme.foreground.opacity(0.16))
+        .bg(theme.foreground.opacity(0.06 * lit(&light).max(chosen(&light, open))))
+        .child(hover_layer(light))
+        .text_size(px(12.5))
+        .cursor_pointer()
+        .child(canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| ()).absolute().inset_0())
+        .child(words)
+        .child(Icon::default().path("icons/chevron-down.svg").with_size(px(12.)).flex_shrink_0().text_color(theme.muted_foreground))
+}
+
+/// A probe's step on the window, the pointer and the keys as events of its
+/// own, told to no view: what changed and asked for no draw shows as a
+/// difference from the picture after `fresh`. `drag:<what>,<x>,<y>` is a hand on
+/// the window of `MADO_ONLY`'s app (`sys::pretend_drag`), `carry:<x>,<y>` puts
+/// that window somewhere, `print` says where it is and whether the footprint
+/// shows. Whether the step was one of these.
+pub fn drive(step: &str, cx: &mut App) -> bool {
+    let (what, rest) = step.split_once(':').unwrap_or((step, ""));
+    let at: Vec<f32> = rest.split(',').filter_map(|n| n.parse().ok()).collect();
+    let of = |i: usize| at.get(i).copied().unwrap_or(0.);
+    let position = point(px(of(0)), px(of(1)));
+    match what {
+        "drag" => crate::sys::pretend_drag(rest.split(',').next().unwrap_or(""), of(0) as f64, of(1) as f64),
+        "carry" => crate::sys::carry_front(of(0) as f64, of(1) as f64),
+        "print" => println!("{:?}{}", crate::sys::front_frame(), if crate::sys::footprint_shows() { ", footprint" } else { "" }),
+        "move" | "down" | "up" | "wheel" | "key" | "fresh" => {
+            let Some(handle) = crate::mado::get(cx).read(cx).settings else { return true };
+            let modifiers = Modifiers::default();
+            let _ = handle.update(cx, |_, window, cx| {
+                if matches!(what, "move" | "down" | "up" | "wheel") {
+                    window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                }
+                match what {
+                    "down" => drop(window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }), cx)),
+                    "up" => drop(window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }), cx)),
+                    "wheel" => drop(window.dispatch_event(PlatformInput::Scroll(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.), px(of(2)))), modifiers, touch_phase: TouchPhase::Moved, ..Default::default() }), cx)),
+                    "key" => {
+                        if let Ok(key) = Keystroke::parse(rest) {
+                            window.dispatch_keystroke(key, cx);
+                        }
+                    }
+                    "fresh" => window.refresh(),
+                    _ => {}
+                }
+            });
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// The window's top and the rail's empty room drag the window.

@@ -36,6 +36,8 @@ Rectangle's thirds, fourths, sixths, Center Half, Move to Edge, its Spectacle se
 - **Center** keeps the size, made to fit; **Almost Maximize** is nine tenths of the area each way, centered; **Maximize Height** keeps the width and its place across.
 - **Larger and Smaller** change the size by 30 points, half at each side. An edge within 5 points of the area's edge stays there, so a window against the left grows to the right. Smaller stops at a quarter of the area each way.
 - **Next and Previous Display**: a window Mado placed is placed the same way on the next screen (a left half stays a left half); any other keeps its place in proportion (`carry`). Rectangle keeps a window's size and its insets instead; Mado's way keeps a half a half on a screen of another size.
+- **A window whose display is gone** is put back on the nearest one: Restore's frame is brought onto a screen there is (`layout.rs`), where it went to a place no display showed.
+- **A window its app will not move** is told from one that went (`layout::stuck`): asked to change and standing where it was. The memory keeps nothing of it, and the person is shown a sign (`docs/design.md`, The footprint).
 
 ## Tiled
 
@@ -66,12 +68,12 @@ Rectangle's thirds, fourths and sixths along an edge, its snap modifiers, early 
 
 - **A shortcut** is the Mac's modifier flags and a virtual key code (the US layout's position). The config writes it as text, `ctrl-alt-left`, `ctrl-alt--` for minus.
 - **It needs ⌘, ⌥ or ⌃**, or it would take a key from typing in every app. A function key may stand alone.
-- **Recording**: a press on a row's field waits for keys (`Mado::start_recording`). The hot keys are given back meanwhile. Esc alone gives up; Delete alone leaves the action with none; a press that cannot be a shortcut says why under the name and keeps waiting.
-- **Ignored apps**: while an app Mado leaves alone is in front (the menu's Ignore), no shortcut is held, so its keys reach it, and no drag snaps.
+- **Recording**: a press on a row's field waits for keys (`Mado::start_recording`). The hot keys are given back meanwhile, so it ends when the settings are no longer in front: left waiting, no shortcut worked in any app. Esc alone gives up; Delete alone leaves the action with none; a press that cannot be a shortcut says why under the name and keeps waiting.
+- **Ignored apps**: while an app Mado leaves alone is in front (the menu's Ignore, or the settings' list), no shortcut is held, so its keys reach it, and no drag snaps.
 
 ## The config
 
-`~/.alkaline/mado/config.json` (`MADO_HOME` overrides): `app` (appearance, language, check_updates), `menu_bar` (shown, swap), `snapping` (on), `ignored` (bundle ids) and `shortcuts` (action key to text). Every field has a default. A field no version reads now (`windows`, an older version's gaps and sizes) is passed over as the file loads and left out the next time it is written. `Config::edit` starts from the file, so an override from the environment is never written back.
+`~/.alkaline/mado/config.json` (`MADO_HOME` overrides): `app` (appearance, language, check_updates), `menu_bar` (shown, swap), `snapping` (on), `ignored` (bundle ids) and `shortcuts` (action key to text). Every field has a default, and one that does not read is its default alone: the rest of the file stands (`paths::read_as`). A field no version reads now (`windows`, an older version's gaps and sizes) is passed over as the file loads and left out the next time it is written. `Config::edit` starts from the file, so an override from the environment is never written back.
 
 ## From a terminal
 

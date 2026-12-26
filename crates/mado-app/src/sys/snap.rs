@@ -12,6 +12,11 @@
 //! where it pressed, a window Mado placed takes back its size
 //! (`Memory::dragged`), so a nudge leaves it placed. Let go over an area,
 //! the window is placed as the area asks; Esc during a drag gives it up.
+//!
+//! A release may never come: the screen locked or the person changed
+//! during the drag, the app dragged from gone. The footprint, over every app
+//! as it is, would stand there for good, so while one shows and nothing is
+//! heard the button itself is asked about, and a drag nobody holds is over.
 
 use std::ptr::NonNull;
 use std::sync::atomic::Ordering;
@@ -63,7 +68,21 @@ pub fn install(state: Arc<SnapState>) -> UnboundedReceiver<Footprint> {
     let (news, rx) = unbounded();
     let (tx, events) = mpsc::channel::<Ev>();
     let worker = state.clone();
-    std::thread::Builder::new().name("mado-snap".into()).spawn(move || run(events, worker, news)).ok();
+    std::thread::Builder::new()
+        .name("mado-snap".into())
+        .spawn(move || loop {
+            // A fault in one drag ends that drag, and leaves no footprint.
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&events, &worker, &news)));
+            let _ = news.unbounded_send(Footprint::Hide);
+            if ended.is_ok() {
+                return;
+            }
+        })
+        .ok();
+    if super::probe() {
+        let _ = PROBE.set(tx);
+        return rx;
+    }
     let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp | NSEventMask::KeyDown;
     let block = block2::RcBlock::new(move |event: NonNull<NSEvent>| {
         let e = unsafe { event.as_ref() };
@@ -111,19 +130,47 @@ pub fn install(state: Arc<SnapState>) -> UnboundedReceiver<Footprint> {
 fn find(x: f64, y: f64) -> Option<(Element, u64, Rect)> {
     let own = std::process::id() as i32;
     let w = match super::ax::window_under(x, y) {
-        Some((pid, _)) if pid == own => return None,
+        Some((pid, _)) if pid == own || !super::apps::may_move(pid) => return None,
         Some((pid, id)) => Element::app(pid)?.windows().into_iter().find(|w| w.window_id() == id),
         None => None,
     };
     let w = match w {
         Some(w) => w,
-        None => Element::window_at(x, y).filter(|w| w.pid() != Some(own))?,
+        None => Element::window_at(x, y).filter(|w| w.pid().is_some_and(|pid| pid != own && super::apps::may_move(pid)))?,
     };
     let frame = place::frame(&w)?;
     Some((w.clone(), w.window_id(), frame))
 }
 
-fn run(events: mpsc::Receiver<Ev>, state: Arc<SnapState>, news: UnboundedSender<Footprint>) {
+/// How long nothing is heard of a drag over an area before the button is
+/// asked about.
+const QUIET: Duration = Duration::from_millis(400);
+
+/// A probe's drag, and whether its button is held: no monitor is installed
+/// for one, and its script says what the hand does.
+static PROBE: std::sync::OnceLock<mpsc::Sender<Ev>> = std::sync::OnceLock::new();
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `down`, `to`, `up`, `lost` (the button let go and nobody told) or `esc`.
+pub fn pretend(what: &str, x: f64, y: f64) {
+    let Some(tx) = PROBE.get() else { return };
+    if matches!(what, "down" | "up" | "lost") {
+        HELD.store(what == "down", Ordering::Relaxed);
+    }
+    let _ = match what {
+        "down" => tx.send(Ev::Down { x, y, screens: place::screens() }),
+        "to" => tx.send(Ev::Drag { x, y }),
+        "up" => tx.send(Ev::Up { x, y }),
+        "esc" => tx.send(Ev::Escape),
+        _ => Ok(()),
+    };
+}
+
+fn held() -> bool {
+    if super::probe() { HELD.load(Ordering::Relaxed) } else { place::left_button_down() }
+}
+
+fn run(events: &mpsc::Receiver<Ev>, state: &Arc<SnapState>, news: &UnboundedSender<Footprint>) {
     let mut drag: Option<Drag> = None;
     let show = |d: &mut Drag, hit: Option<(usize, Action)>| {
         if hit == d.area {
@@ -136,9 +183,25 @@ fn run(events: mpsc::Receiver<Ev>, state: Arc<SnapState>, news: UnboundedSender<
             None => Footprint::Hide,
         });
     };
-    while let Ok(ev) = events.recv() {
+    loop {
+        let shows = drag.as_ref().is_some_and(|d| d.area.is_some());
+        let ev = if shows { events.recv_timeout(QUIET) } else { events.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected) };
+        let ev = match ev {
+            Ok(ev) => ev,
+            Err(mpsc::RecvTimeoutError::Timeout) if held() => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                super::log(format_args!("drag over with no release heard"));
+                let _ = news.unbounded_send(Footprint::Hide);
+                drag = None;
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
         match ev {
             Ev::Down { x, y, screens } => {
+                if shows {
+                    let _ = news.unbounded_send(Footprint::Hide);
+                }
                 let found = find(x, y);
                 let (window, id, start) = match found {
                     Some((w, id, f)) => (Some(w), id, f),
@@ -203,7 +266,8 @@ fn run(events: mpsc::Receiver<Ev>, state: Arc<SnapState>, news: UnboundedSender<
             Ev::Up { x, y } => {
                 let Some(mut d) = drag.take() else { continue };
                 if d.moving {
-                    super::log(format_args!("drag let go at {x:.0},{y:.0}: {:?}", mado_core::snap::at(x, y, &d.screens).map(|(_, a)| a.key())));
+                    let area = d.area.and(mado_core::snap::at(x, y, &d.screens)).map(|(_, a)| a.key());
+                    super::log(format_args!("drag let go at {x:.0},{y:.0}: {area:?}"));
                 } else if d.window.is_none() && (x - d.from.0).hypot(y - d.from.1) >= AWAY {
                     super::log(format_args!("drag let go at {x:.0},{y:.0}: no window found under the press"));
                 }
@@ -219,8 +283,14 @@ fn run(events: mpsc::Receiver<Ev>, state: Arc<SnapState>, news: UnboundedSender<
                 if let Some(plan) = Memory::snap_plan(action, &d.screens, s) {
                     // On a thread of its own: it waits for the window to be
                     // still, and the next drag's events are not held.
-                    let (w, start, screens, state) = (w.clone(), d.start, d.screens.clone(), state.clone());
-                    std::thread::spawn(move || place::snapped(&w, &plan, start, &screens, &state.memory));
+                    let (w, start, screens, state, news) = (w.clone(), d.start, d.screens.clone(), state.clone(), news.clone());
+                    std::thread::spawn(move || {
+                        if !place::snapped(&w, &plan, start, &screens, &state.memory) {
+                            if let Some(at) = place::frame(&w) {
+                                let _ = news.unbounded_send(Footprint::Refuse(at));
+                            }
+                        }
+                    });
                 }
             }
             Ev::Escape => {

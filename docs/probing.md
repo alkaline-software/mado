@@ -4,7 +4,8 @@ How to look at a state of the window from a script, without the person's hands.
 
 ## Rules
 
-- Probe with a second copy, never the copy the person is using: `MADO_HOME` at a scratch folder.
+- Probe with a second copy, never the copy the person is using: `MADO_HOME` at a scratch folder. Such a copy leaves the Mac alone: it holds no shortcut, watches no drag, has no menu bar item, ends no other Mado, and moves no window but its own and those of the app `MADO_ONLY` names.
+- An app to try moves on is a small one made for it, started and stopped by its process id. The terminal the probe runs from needs Accessibility, which the probe goes by.
 - Say what was checked and what was not. A synthetic click does not reach a click handler in a background window, so a picture of the state a click leads to does not show the click works.
 
 ## A copy
@@ -20,8 +21,16 @@ MADO_HOME=<scratch>/home MADO_SETTINGS=shortcuts MADO_SHOT=<file.png> ./target/d
 | `MADO_APPEARANCE` | `light` or `dark`, for this launch only; never written back |
 | `MADO_LANG` | a language's code (`de`, `zh-Hans`), over the system's |
 | `MADO_SETTINGS` | open the settings on that section (`general`, `shortcuts`, `about`; `snap` is `shortcuts`, Actions, where the snap areas are) |
-| `MADO_GO` | steps, `;` between: `untrusted` and `asked` (Accessibility drawn as not given, and as after one Allow; no try overrides it), `pick:<action>` (that action chosen on Shortcuts), `record` (the chosen action's shortcut waiting for keys), `wrong` (the same, with why a press cannot be a shortcut), `updatefound` (a newer version waits: About's dot and button; nothing is fetched), `checking`, `uptodate`, `checkfailed`, `downloading`, `installing`, `installfailed` (each state the Updates row comes to, its button and the note beside its name; nothing is fetched), `check` (the button's own press: a real check, fetched), `loginrefused` (Open at login refused by the system), `tiling` (macOS's own tiling drawn as on, whatever the system's is), `footprint` (the footprint over the left of the probe's own window, for a picture of the region with `screencapture -R`), `footprintgone` (the same, put away 0.9 s later: once it has faded no window of the probe's is on the screen but the settings, which `CGWindowListCopyWindowInfo` shows), `menu` (the language's list open), `run:<action>` (that action run a second after the settings open, 0.7 s apart; the probe copy is in front, so it moves its own window); any value keeps the window over the others |
-| `MADO_SHOT` | a picture of the settings after they are drawn, then quit; `MADO_SHOT_FRAME=1` keeps the system's shadow and rim; `MADO_SHOT_WAIT=<ms>` takes it that long after launch instead (7000 shows a note gone after its six seconds) |
+| `MADO_ONLY` | the one app whose windows this copy may move, by bundle id; with no `MADO_SETTINGS` and no `MADO_SHOT`, no window of Mado's opens and the copy quits after its steps |
+| `MADO_GO` | steps, `;` between, 400 ms apart where no `wait=<ms>` follows one (below) |
+| `MADO_SHOT` | a picture of the settings after the steps, then quit; `MADO_SHOT_FRAME=1` keeps the system's shadow and rim; `MADO_SHOT_WAIT=<ms>` takes it that long after the steps instead of 700 (7000 shows a note gone after its six seconds) |
+
+The steps of `MADO_GO`:
+
+- **The settings' states**: `pick:<action>` (chosen on Actions), `record`, `wrong` (why a press cannot be a shortcut), `ignore:<bundle id>`, `untrusted` and `asked` (Accessibility drawn as not given, and as after one Allow), `tiling` (macOS's own drawn as on), `trouble` (what went wrong said over the page), `loginrefused`, `updatefound`, `checking`, `uptodate`, `checkfailed`, `downloading`, `installing`, `installfailed` (nothing is fetched), `check` (a real check, fetched).
+- **The pointer and the keys**, as events of the window's own: `move:<x>,<y>`, `down:`, `up:`, `click:`, `wheel:<x>,<y>,<dy>`, `key:<key>` (`key:down`, `key:escape`). `fresh` draws the window anew: a picture after it that differs from the one before shows a change that asked for no draw.
+- **Moves**: `run:<action>`, on the window of `MADO_ONLY`'s app, else on the settings; `carry:<x>,<y>` puts that window somewhere; `drag:down,<x>,<y>`, `drag:to,…`, `drag:up,…`, `drag:lost,…` (let go with nobody told) and `drag:esc,…` are a hand on it; `print` says where it is and whether a footprint shows.
+- **Pictures there and then**: `shot=<path>` of the settings, `footprint=<path>` of the footprint, which `footprint`, `refuse` (the sign that a window was not moved) and `footprintgone` show and put away over the settings.
 
 A process may take a picture of its own windows without Screen Recording access, which a terminal running a probe usually lacks.
 
@@ -47,11 +56,24 @@ Rscript scripts/corners.R <dir>/actions.png <dir>/corners.png hero-tl=239,101 si
 
 Each `name=x,y` is a 20-point square from its top left, in points. A corner is round in the strip: nothing of what is inside the box (a strip, a lit edge, a row) shows square past the curve. Where something draws over every app (the footprint), the screen is pictured with `screencapture -x` while a probe shows it (`MADO_GO=footprint`), and its corners cut out the same way.
 
+## A motion, checked
+
+Pictures a few milliseconds apart, laid one under another, show that a motion sets off from where the last one stood:
+
+```
+MADO_GO="down:558,224;wait=60;up:558,224;wait=1;shot=<dir>/1.png;wait=5;shot=<dir>/2.png;wait=5;shot=<dir>/3.png"
+Rscript scripts/film.R <out.png> 210,85,390,160 <dir>/1.png <dir>/2.png <dir>/3.png
+```
+
+A section in every language, on one sheet: `Rscript scripts/languages.R <out.png> <section> "<steps>"`.
+
 ## A move, checked
 
-`MADO_GO=run:left-half;run:left-half;run:restore` moves the probe's own settings window, and a debug build writes each move to `~/Library/Logs/mado-dev.log`: the action, the window, its frame before and after, and the frame asked for. This goes through Accessibility, the layout and the memory as a shortcut does, on the main thread (a window of Mado's own, `docs/platform.md`). A move of another app's window, on the background executor, a tiling (it leaves Mado's own windows alone, so a probe would move the person's), a drag to a snap area or away and the menu bar item's menu need the dev bundle with Accessibility given (`scripts/dev-app.sh`) and a person's hands: a probe copy holds no shortcut, watches no drag and has no item. Say which was checked.
+```
+MADO_HOME=<scratch>/home MADO_ONLY=<bundle id> MADO_GO="run:left-half;wait=900;print;run:restore;wait=900;print" ./target/debug/Mado
+```
 
-Each step moves whatever window is in front when it runs. A probe that loses the front between steps (another app comes forward) moves the person's window: the log names each window's title, and a step that names another app's has moved it.
+Each move is in the copy's own log, `<home>/dev.log`: the action, the window, its frame before and after, and the frame asked for. This goes through Accessibility, the layout and the memory as a shortcut does. A drag: `drag:down,300,735;wait=80;carry:100,700;drag:to,200,730;wait=80;carry:0,700;drag:to,0,500;wait=350;print;drag:up,0,500;wait=900;print` on a window at 160,720. The hot keys, the drags as the system reports them and the menu bar item's menu need the dev bundle with Accessibility given (`scripts/dev-app.sh`) and a person's hands. Say which was checked.
 
 The settings window is at least 860 wide, so a half on a narrow screen shows the app refusing its size and `settle` keeping it at the screen's edge.
 

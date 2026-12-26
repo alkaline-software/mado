@@ -23,6 +23,8 @@ gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", 
 gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 # The icons and the app's own pictures, built into the binary.
 rust-embed = { version = "8", features = ["debug-embed", "include-exclude"] }
+# The studio's icons, without what files and folders wear: Mado shows none.
+icons = { path = "../icons", default-features = false }
 # Open a file or a link with the system's own app, without shelling out.
 opener = "0.7"
 # The system's preferred languages, for the window's (`i18n::pick`).
@@ -42,8 +44,8 @@ winresource = "0.1"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSColor", "NSScreen", "NSEvent", "NSRunningApplication", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSWorkspace", "NSBox", "NSAnimation", "NSAnimationContext", "NSGraphics", "NSVisualEffectView", "NSFontManager"] }
-objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSGeometry", "NSValue", "NSError", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSProcessInfo"] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSColor", "NSScreen", "NSEvent", "NSRunningApplication", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSWorkspace", "NSGraphicsContext", "NSBox", "NSAnimation", "NSAnimationContext", "NSGraphics", "NSVisualEffectView", "NSFontManager"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSGeometry", "NSValue", "NSError", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSProcessInfo", "NSFileManager", "NSURL"] }
 # Launch at login, kept by the system (`sys::set_launch_at_login`).
 objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 # The menu bar item's icons, drawn from the same SVGs the window draws,

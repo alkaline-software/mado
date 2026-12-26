@@ -409,6 +409,12 @@ pub fn settle(plan: &Rect, took: &Rect, area: &Rect) -> Option<Rect> {
     moved.then_some(out)
 }
 
+/// Whether a window asked to go to `plan` stayed where it was: one of a
+/// fixed size asked to grow, or one its app will not have moved.
+pub fn stuck(plan: &Rect, before: &Rect, took: &Rect) -> bool {
+    took.near(before) && !plan.near(before)
+}
+
 /// The last move Mado made of a window.
 #[derive(Debug, Clone, Copy)]
 struct Last {
@@ -460,7 +466,12 @@ impl Memory {
         match action {
             Restore => {
                 let k = self.windows.get(&id)?;
-                (!k.before.near(&window)).then(|| Plan { frame: k.before, screen: screen_of(&k.before, screens).unwrap_or(here), action: Restore, crossed: false })
+                let to = screen_of(&k.before, screens).unwrap_or(here);
+                // The display it was on may be gone: brought onto the
+                // nearest, or the window went where nobody could reach it.
+                let gone = screens.iter().all(|s| k.before.overlap(&s.frame) <= 0.);
+                let frame = if gone { k.before.inside(&screens[to].area).round() } else { k.before };
+                (!frame.near(&window)).then_some(Plan { frame, screen: to, action: Restore, crossed: false })
             }
             NextDisplay | PreviousDisplay => {
                 let to = adjacent(screens, here, action == NextDisplay)?;
@@ -629,6 +640,28 @@ mod tests {
         let p = m.plan(1, action, window, screens)?;
         m.done(1, &p, window, p.frame, true);
         Some(p.frame)
+    }
+
+    /// The display it was on unplugged: Restore brings it onto one there is.
+    #[test]
+    fn restore_never_leaves_a_window_where_there_is_no_screen() {
+        let mut m = Memory::default();
+        let there = Rect::new(2000., 300., 600., 400.);
+        let half = place(&mut m, LeftHalf, there, &two()).unwrap();
+        let on_one = Rect::new(0., 25., half.w, 700.);
+        let back = m.plan(1, Restore, on_one, &one()).unwrap().frame;
+        assert_eq!((back.w, back.h), (600., 400.));
+        assert!(back.right() <= 1440. && back.x >= 0., "{back:?}");
+        // With its display there, it is where it was.
+        assert_eq!(m.plan(1, Restore, half, &two()).unwrap().frame, there);
+    }
+
+    #[test]
+    fn a_window_that_stays_where_it_was_is_stuck_unless_it_was_there() {
+        let half = Rect::new(0., 25., 720., 875.);
+        assert!(stuck(&half, &W, &W));
+        assert!(!stuck(&half, &half, &half));
+        assert!(!stuck(&half, &W, &Rect::new(0., 25., 600., 400.)), "it moved, if not to the size asked");
     }
 
     #[test]

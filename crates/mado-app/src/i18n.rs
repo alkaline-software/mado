@@ -30,7 +30,7 @@ pub const LANGS: &[(&str, &str, &str)] = &[
 ];
 
 /// What the window's language may be set to, after the system's: each
-/// language by its code, its flag (`assets/icons/flags`) and its
+/// language by its code, its flag (`icons/flags/` of the studio's icons) and its
 /// letters. Traditional Chinese wears Hong Kong's.
 pub const CHOICES: &[(&str, &str, &str)] = &[
     ("en", "icons/flags/us.svg", "EN"),
@@ -87,7 +87,7 @@ fn system_lang() -> &'static str {
 /// Mac the app's own `AppleLanguages` says, which System Settings may
 /// have changed since; elsewhere the settings do.
 pub fn chosen(saved: &str) -> String {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") && !crate::sys::probe() {
         return crate::sys::own_language().map_or("system".into(), |code| pick([code.as_str()]).to_string());
     }
     if saved == "system" || CHOICES.iter().any(|(c, _, _)| *c == saved) { saved.to_string() } else { "system".into() }
@@ -123,8 +123,11 @@ fn words_for(lang: &str) -> HashMap<&'static str, &'static str> {
 
 /// A phrase in the language in use: a literal in the code, or a phrase
 /// the core hands the window (each such list is named in the test).
+///
+/// A word that says two things is two phrases, told apart after a bar
+/// (`None|apps`), which English drops.
 pub fn t(en: &str) -> &str {
-    WORDS.read().ok().and_then(|w| w.as_ref().and_then(|(_, words)| words.get(en).copied())).unwrap_or(en)
+    WORDS.read().ok().and_then(|w| w.as_ref().and_then(|(_, words)| words.get(en).copied())).unwrap_or_else(|| en.split('|').next().unwrap_or(en))
 }
 
 /// A phrase with its blanks filled: `{name}` in it, in either language,
@@ -187,7 +190,7 @@ mod tests {
     #[test]
     fn every_flag_is_carried() {
         for (code, flag, _) in CHOICES {
-            assert!(crate::assets::Own::get(flag).is_some(), "{code}'s flag {flag} is not in assets/");
+            assert!(icons::load(flag).is_some(), "{code}'s flag {flag} is carried by nothing");
         }
     }
 

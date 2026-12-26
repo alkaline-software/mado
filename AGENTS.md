@@ -29,11 +29,12 @@ Each is here because breaking it crashed the app or brought back a fixed bug. Th
 - The shortcuts are the system's hot keys, never an event tap. (`docs/platform.md`)
 - Whether Accessibility is given is whether a question can be asked (`sys::trusted`), never `AXIsProcessTrusted` alone, and Allow first forgets the system's old entry. (`docs/platform.md`)
 - One Mado runs at a time; a probe copy with its own `MADO_HOME` ends none and holds no shortcut. (`docs/platform.md`)
+- What Mado changes in another app or a window is put back whatever ends it: an app's enhanced mode, a move half made, the footprint. (`docs/platform.md`)
 - Settings close by `on_window_closed`, never `on_window_should_close`, which ⌘W never asks. (`docs/platform.md`)
 - One shortcut does one thing. (`docs/placing.md`)
 - Every word a person sees goes through `i18n::t` (or `tf`) and is in `locales/words.json` in every language, the core's action names and refusals included; `cargo test -p mado-app` fails otherwise. (`docs/design.md`, Languages)
 - Every button is a pill with an icon (`widgets::choice_pill`, `small_pill`), and every key shown is on caps (`widgets::key_caps`, `key_text`, `tip`).
-- Every icon the code names is carried in `assets/icons/`; `cargo test -p mado-app` fails otherwise.
+- Every icon the code names is carried, by `crates/icons` or, for the actions' pictures and the pointer, `assets/icons/`; `cargo test -p mado-app` fails otherwise.
 - Every child process starts through `mado_core::process::command`, never `Command::new`, and every call to the system lives in `sys.rs` or its modules, each with a body for every system.
 - One copy of gpui.
 - Nothing personal is in the repository: no signing identity, no credential, no path under one person's home.
@@ -58,6 +59,8 @@ A subagent handed work on a file is told to read its doc too.
 ## Layout
 
 The tree of the repository, a line a file: `docs/layout.md`.
+
+`crates/icons` is the studio's, the same byte for byte in every product, and so are `vendor/` and what `widgets.rs` and `scroll.rs` take from the standards' template: a change goes back there (`Rscript scripts/shared.R ../mado`, run in `standards`, says where a copy differs).
 
 ## Running it
 

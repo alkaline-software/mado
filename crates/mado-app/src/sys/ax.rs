@@ -143,12 +143,18 @@ pub fn limit_waits() {
 
 const TIMEOUT: f32 = 0.25;
 
+/// A window as the window server has it: its app, its number and its frame.
+struct Shown {
+    pid: i32,
+    id: u64,
+    frame: mado_core::layout::Rect,
+}
+
 /// The windows on screen in the Space shown, front to back, as the
-/// window server lists them: each one's app and number. Only an app's
-/// own windows (layer 0) that can be seen, not the menu bar, the Dock or
-/// a panel floating over them. It asks the window server, not the apps,
-/// and answers at once.
-pub fn windows_on_screen() -> Vec<(i32, u64)> {
+/// window server lists them. Only an app's own windows (layer 0) that can
+/// be seen, not the menu bar, the Dock or a panel floating over them. It
+/// asks the window server, not the apps, and answers at once.
+fn shown() -> Vec<Shown> {
     let list = unsafe { CGWindowListCopyWindowInfo(ON_SCREEN, 0) };
     if list.is_null() {
         return Vec::new();
@@ -160,47 +166,44 @@ pub fn windows_on_screen() -> Vec<(i32, u64)> {
         let mut out = 0f64;
         (!v.is_null() && unsafe { CFNumberGetValue(v, NUMBER_DOUBLE, &mut out as *mut f64 as *mut c_void) }).then_some(out)
     };
+    let bounds_key = NSString::from_str("kCGWindowBounds");
     let n = unsafe { CFArrayGetCount(list.0) };
     (0..n)
         .filter_map(|i| {
             let dict = unsafe { CFArrayGetValueAtIndex(list.0, i) };
-            let shown = number(dict, "kCGWindowLayer") == Some(0.) && number(dict, "kCGWindowAlpha").is_some_and(|a| a > 0.);
-            shown.then(|| Some((number(dict, "kCGWindowOwnerPID")? as i32, number(dict, "kCGWindowNumber")? as u64))).flatten()
+            if number(dict, "kCGWindowLayer") != Some(0.) || !number(dict, "kCGWindowAlpha").is_some_and(|a| a > 0.) {
+                return None;
+            }
+            let b = unsafe { CFDictionaryGetValue(dict, as_ref(&bounds_key)) };
+            if b.is_null() {
+                return None;
+            }
+            let frame = mado_core::layout::Rect::new(number(b, "X")?, number(b, "Y")?, number(b, "Width")?, number(b, "Height")?);
+            Some(Shown { pid: number(dict, "kCGWindowOwnerPID")? as i32, id: number(dict, "kCGWindowNumber")? as u64, frame })
         })
         .collect()
 }
 
+/// Each window on screen's app and number, front to back.
+pub fn windows_on_screen() -> Vec<(i32, u64)> {
+    shown().into_iter().map(|w| (w.pid, w.id)).collect()
+}
+
 /// The window the window server shows topmost at a point, in the
-/// Accessibility API's points: its app and number. Of an app's own
-/// windows (layer 0) only, as `windows_on_screen`. This is the window a
+/// Accessibility API's points: its app and number. This is the window a
 /// press there drags; Accessibility's own hit test asks the apps, and
-/// one that does not answer for the point gives the window under it.
+/// one that does not answer for the point gives the window under it. A
+/// probe's press goes through every window it may not move, since its app
+/// stands behind the person's work.
 pub fn window_under(x: f64, y: f64) -> Option<(i32, u64)> {
-    let list = unsafe { CGWindowListCopyWindowInfo(ON_SCREEN, 0) };
-    if list.is_null() {
-        return None;
-    }
-    let list = Value(list);
-    let number = |dict: Ref, key: &str| -> Option<f64> {
-        let k = NSString::from_str(key);
-        let v = unsafe { CFDictionaryGetValue(dict, as_ref(&k)) };
-        let mut out = 0f64;
-        (!v.is_null() && unsafe { CFNumberGetValue(v, NUMBER_DOUBLE, &mut out as *mut f64 as *mut c_void) }).then_some(out)
-    };
-    let bounds_key = NSString::from_str("kCGWindowBounds");
-    let n = unsafe { CFArrayGetCount(list.0) };
-    (0..n).find_map(|i| {
-        let dict = unsafe { CFArrayGetValueAtIndex(list.0, i) };
-        if number(dict, "kCGWindowLayer") != Some(0.) || !number(dict, "kCGWindowAlpha").is_some_and(|a| a > 0.) {
-            return None;
-        }
-        let b = unsafe { CFDictionaryGetValue(dict, as_ref(&bounds_key)) };
-        if b.is_null() {
-            return None;
-        }
-        let (bx, by, bw, bh) = (number(b, "X")?, number(b, "Y")?, number(b, "Width")?, number(b, "Height")?);
-        (x >= bx && x < bx + bw && y >= by && y < by + bh).then(|| Some((number(dict, "kCGWindowOwnerPID")? as i32, number(dict, "kCGWindowNumber")? as u64))).flatten()
-    })
+    let inside = |f: &mado_core::layout::Rect| x >= f.x && x < f.right() && y >= f.y && y < f.bottom();
+    let only = super::probe().then(super::apps::only);
+    shown().into_iter().find(|w| only.is_none_or(|pid| pid == Some(w.pid)) && inside(&w.frame)).map(|w| (w.pid, w.id))
+}
+
+/// Where an app's frontmost window is on screen, asking the app nothing.
+pub fn frame_on_screen(pid: i32) -> Option<mado_core::layout::Rect> {
+    shown().into_iter().find(|w| w.pid == pid).map(|w| w.frame)
 }
 
 /// An owned reference to an Accessibility element: an app or a window.

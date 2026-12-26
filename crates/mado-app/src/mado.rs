@@ -10,8 +10,9 @@
 //! its own (`sys::snap`), which shares the memory of what was moved.
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::*;
 
@@ -22,9 +23,10 @@ use mado_core::shortcut::{Shortcut, BACKSPACE, ESCAPE, FORWARD_DELETE, MODS};
 use mado_core::update;
 
 use crate::i18n::{t, tf};
-use crate::menu::{Entry, Menus};
+use crate::menu::Menus;
+use crate::scroll::Scrollers;
 use crate::settings::Said;
-use crate::widgets::Motion;
+use crate::widgets::{Glide, Motion, SLIDE};
 
 actions!(mado, [OpenSettings, Escape]);
 
@@ -41,6 +43,14 @@ pub struct Mado {
     pub(crate) cfg: Config,
     pub(crate) motion: Motion,
     pub(crate) menus: Menus,
+    /// Where the fields that drop a list were drawn last, and what had the
+    /// keyboard before one was open.
+    pub(crate) language_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) ignored_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) before: Option<FocusHandle>,
+    pub(crate) scrollers: Rc<Scrollers>,
+    /// Something that went wrong, said over the page in the settings for a while.
+    pub(crate) notice: Option<Notice>,
     /// What Mado remembers of the windows it moved. Held by a move for as
     /// long as it runs, off the main thread; nothing on the main thread
     /// waits for it.
@@ -54,12 +64,13 @@ pub struct Mado {
     /// a change only, never at every frame.
     pub(crate) ground: std::cell::Cell<Option<Hsla>>,
     pub(crate) settings_section: &'static str,
-    /// The action chosen on Shortcuts, and the one before it with the
-    /// change's number, for the hero's plate to slide from.
+    /// The action chosen on Shortcuts, and the hero's plate on its way to
+    /// it: which it goes to, where it was seen as it set off, how far it is.
     pub(crate) picked: Action,
-    pub(crate) picked_from: (Action, u32),
+    pub(crate) plate: (Action, [f32; 4], Glide),
     pub(crate) settings_scroll: ScrollHandle,
-    pub(crate) lang_serial: u32,
+    /// When the language was last chosen: the window fades into it.
+    pub(crate) lang_at: Option<Instant>,
     pub(crate) update: UpdateRow,
     /// Whether Accessibility is given, as last found by trying.
     pub(crate) trusted: bool,
@@ -82,12 +93,10 @@ pub struct Mado {
     pub(crate) refused: Vec<Action>,
     /// A copy run by a script with a home of its own: it holds no
     /// shortcut and ends no other copy.
-    pub(crate) probe: bool,
+    probe: bool,
     /// A probe drew Accessibility as it asked (`MADO_GO=untrusted`), and
     /// no try overrides it.
     trust_drawn: bool,
-    /// How many `run:` steps a probe has asked for, to space them out.
-    probe_runs: u64,
     /// The settings window is being dragged by the person.
     own_drag: bool,
     /// Whether macOS's own tiling takes a window dragged to an edge too
@@ -103,6 +112,8 @@ pub struct Mado {
 #[derive(Default)]
 pub(crate) struct UpdateRow {
     pub checking: bool,
+    /// When a check was last begun, for one that failed not to be tried again at every turn.
+    pub tried: Option<Instant>,
     pub found: Option<String>,
     /// An update is being fetched and put in place, from the press to the
     /// quit.
@@ -127,16 +138,28 @@ pub(crate) enum Outcome {
     InstallFailed(String),
 }
 
+/// What went wrong, and where it is in its time (`settings::passing`).
+pub(crate) struct Notice {
+    pub words: SharedString,
+    pub said: Cell<Said>,
+}
+
 impl Mado {
-    pub fn new(probe: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let probe = crate::sys::probe();
         let ui = crate::ui_state::UiState::load();
         let cfg = Config::load();
         let memory: Arc<Mutex<Memory>> = Arc::default();
         let snap = Arc::new(crate::sys::SnapState { on: std::sync::atomic::AtomicBool::new(false), how: Mutex::new(cfg.snapping.clone()), memory: memory.clone() });
-        let mado = Self {
+        let mut mado = Self {
             cfg,
             motion: Motion::default(),
             menus: Menus::default(),
+            language_at: Rc::default(),
+            ignored_at: Rc::default(),
+            before: None,
+            scrollers: Rc::default(),
+            notice: None,
             memory,
             snap,
             front: None,
@@ -144,9 +167,9 @@ impl Mado {
             ground: std::cell::Cell::new(None),
             settings_section: crate::settings::section_named(ui.settings_section.as_deref().unwrap_or("general")),
             picked: Action::LeftHalf,
-            picked_from: (Action::LeftHalf, 0),
+            plate: (Action::LeftHalf, [0.; 4], Glide::rest(1., SLIDE)),
             settings_scroll: ScrollHandle::new(),
-            lang_serial: 0,
+            lang_at: None,
             update: UpdateRow::default(),
             // Until the first try says otherwise, so a granted Mado does
             // not show Allow for a frame.
@@ -161,23 +184,48 @@ impl Mado {
             refused: Vec::new(),
             probe,
             trust_drawn: false,
-            probe_runs: 0,
             own_drag: false,
             system_tiling: None,
             tiling_drawn: false,
         };
         mado.check_system_tiling(cx);
-        if mado.cfg.app.check_updates && !probe {
-            mado.check_updates_later(cx);
+        let state = update::UpdateState::load();
+        // One found by an earlier launch's check waits still.
+        if update::is_newer(&state.latest, update::current_version()) && !update::from_store() {
+            mado.update.found = Some(state.latest);
         }
+        mado.check_updates_daily(cx);
         mado
+    }
+
+    /// A change to the settings, here and on disk; one that could not be
+    /// written is said, since it holds only while Mado runs.
+    pub(crate) fn keep(&mut self, change: impl Fn(&mut Config), cx: &mut Context<Self>) {
+        change(&mut self.cfg);
+        if let Err(e) = Config::edit(|c| change(c)) {
+            self.say(tf("The settings could not be written: {e}", &[("e", &e)]), cx);
+        }
+        cx.notify();
+    }
+
+    /// Something said over the page in the settings for a while.
+    pub(crate) fn say(&mut self, words: String, cx: &mut Context<Self>) {
+        self.notice = Some(Notice { words: words.into(), said: Cell::default() });
+        cx.notify();
+    }
+
+    /// A page or a place of the system's opened, or a word where nothing takes it.
+    pub(crate) fn open(&mut self, what: &str, cx: &mut Context<Self>) {
+        if !crate::sys::open(what) {
+            self.say(tf("Nothing here opens {what}.", &[("what", &what)]), cx);
+        }
     }
 
     // -- the shortcuts --------------------------------------------------------------
 
     /// Whether the app in front is one Mado leaves alone.
     pub fn ignoring(&self) -> bool {
-        self.front.as_ref().is_some_and(|f| self.cfg.ignored.contains(&f.id))
+        self.front.as_ref().is_some_and(|f| self.cfg.ignores(&f.id))
     }
 
     /// The shortcuts handed to the system as the config has them, or none
@@ -240,14 +288,25 @@ impl Mado {
         .detach();
     }
 
-    /// A move that did not go: noted in the log, and when Accessibility is
-    /// what it wants, the settings show where it is given, since nothing
-    /// moves until it is.
+    /// A move that did not go: noted in the log, and shown, a shake of the
+    /// footprint over the window that stays. When Accessibility is what it
+    /// wants, the settings show where it is given, since nothing moves until
+    /// it is. With no window in front there is nothing to show it on.
     fn refused_move(&mut self, action: Action, why: crate::sys::Refused, cx: &mut Context<Self>) {
         crate::sys::log(format_args!("{}: {why:?}", action.key()));
         if why == crate::sys::Refused::NotTrusted {
             self.trusted = false;
             self.open_settings(Some("general"), cx);
+        }
+        if why.of_a_window() {
+            let own = crate::sys::own_window().filter(|_| cx.active_window().is_some()).map(|(_, f)| f);
+            let asked = cx.background_executor().spawn(async move { own.or_else(crate::sys::front_frame) });
+            cx.spawn(async move |_, _| {
+                if let Some(at) = asked.await {
+                    crate::sys::footprint(crate::sys::Footprint::Refuse(at));
+                }
+            })
+            .detach();
         }
     }
 
@@ -273,6 +332,7 @@ impl Mado {
             // watch, which took the window's place mid-drag for where it
             // began and gave Restore that place to go back to.
             let mut away = false;
+            let mut given_up = false;
             let mut area: Option<(usize, mado_core::action::Action)> = None;
             let plan = |hit: Option<(usize, mado_core::action::Action)>| hit.and_then(|(s, a)| mado_core::layout::Memory::snap_plan(a, &screens, s));
             while crate::sys::left_button_down() {
@@ -287,7 +347,8 @@ impl Mado {
                 // A press that has not moved yet asks for no area: the window
                 // may be pressed where one is.
                 let moved = (x - from.0).hypot(y - from.1) >= 3.;
-                let hit = if snapping && moved { mado_core::snap::at(x, y, &screens) } else { None };
+                given_up |= crate::sys::escape_down();
+                let hit = if snapping && moved && !given_up { mado_core::snap::at(x, y, &screens) } else { None };
                 if hit != area {
                     area = hit;
                     crate::sys::footprint(match plan(hit) {
@@ -317,7 +378,6 @@ impl Mado {
         if self.picked != action {
             self.stop_recording(cx);
             self.say_record(None);
-            self.picked_from = (self.picked, self.picked_from.1 + 1);
             self.picked = action;
         }
         cx.notify();
@@ -357,13 +417,13 @@ impl Mado {
             return;
         }
         if (key == BACKSPACE || key == FORWARD_DELETE) && alone {
-            self.set_shortcut(action, None);
+            self.set_shortcut(action, None, cx);
             self.stop_recording(cx);
             return;
         }
         match Shortcut::new(flags, key) {
             Ok(s) => {
-                self.set_shortcut(action, Some(s));
+                self.set_shortcut(action, Some(s), cx);
                 self.stop_recording(cx);
             }
             Err(e) => {
@@ -375,18 +435,17 @@ impl Mado {
 
     /// An action's shortcut set, or none. One that was another action's is
     /// taken from it, and the row says so.
-    pub fn set_shortcut(&mut self, action: Action, shortcut: Option<Shortcut>) {
+    pub fn set_shortcut(&mut self, action: Action, shortcut: Option<Shortcut>, cx: &mut Context<Self>) {
         let taken = self.cfg.set_shortcut(action, shortcut);
         let shortcuts = self.cfg.shortcuts.clone();
-        let _ = Config::edit(|c| c.shortcuts = shortcuts);
+        self.keep(move |c| c.shortcuts = shortcuts.clone(), cx);
         self.say_record(taken.map(|other| (action, tf("Taken from {action}", &[("action", &t(other.name()))]))));
         self.apply_shortcuts();
         self.sync();
     }
 
     pub fn reset_shortcuts(&mut self, cx: &mut Context<Self>) {
-        self.cfg.reset_shortcuts();
-        let _ = Config::edit(|c| c.reset_shortcuts());
+        self.keep(|c| c.reset_shortcuts(), cx);
         self.say_record(None);
         self.apply_shortcuts();
         self.sync();
@@ -395,8 +454,7 @@ impl Mado {
 
     /// Every action left with no shortcut.
     pub fn clear_shortcuts(&mut self, cx: &mut Context<Self>) {
-        self.cfg.clear_shortcuts();
-        let _ = Config::edit(|c| c.clear_shortcuts());
+        self.keep(|c| c.clear_shortcuts(), cx);
         self.say_record(None);
         self.apply_shortcuts();
         self.sync();
@@ -442,6 +500,10 @@ impl Mado {
 
     fn trust_found(&mut self, now: bool, cx: &mut Context<Self>) {
         let gained = now && !self.trusted;
+        if self.trusted && !now {
+            // A drag under way has nothing more to ask of any window.
+            crate::sys::footprint(crate::sys::Footprint::Hide);
+        }
         self.trusted = now;
         self.sync();
         if gained && self.asked_trust {
@@ -455,15 +517,22 @@ impl Mado {
 
     /// The system's notice that Accessibility's list changed comes a
     /// moment before the change is written: asked again over the next few
-    /// seconds, until it is given.
+    /// seconds, until it is another answer than before. One that stopped at
+    /// a yes missed every grant taken away, whose first answer is still yes.
     pub fn check_trust_soon(&mut self, cx: &mut Context<Self>) {
+        if self.trust_drawn {
+            return;
+        }
+        let was = self.trusted;
         cx.spawn(async move |this, cx| {
             for _ in 0..12 {
                 cx.background_executor().timer(Duration::from_millis(250)).await;
                 let now = cx.background_executor().spawn(async { crate::sys::trusted() }).await;
                 let done = this.update(cx, |this, cx| {
-                    this.trust_found(now, cx);
-                    now
+                    if now != this.trusted {
+                        this.trust_found(now, cx);
+                    }
+                    now != was
                 });
                 if done.unwrap_or(true) {
                     return;
@@ -477,7 +546,7 @@ impl Mado {
     /// the switch is.
     pub fn ask_trust(&mut self, cx: &mut Context<Self>) {
         if self.asked_trust {
-            crate::sys::open(crate::sys::ACCESSIBILITY_SETTINGS);
+            self.open(crate::sys::ACCESSIBILITY_SETTINGS, cx);
         } else {
             self.asked_trust = true;
             cx.background_executor().spawn(async { crate::sys::ask_trust() }).detach();
@@ -499,24 +568,22 @@ impl Mado {
     }
 
     pub fn set_menu_bar(&mut self, shown: bool, swap: bool, cx: &mut Context<Self>) {
-        self.cfg.menu_bar.shown = shown;
-        self.cfg.menu_bar.swap = swap;
-        let _ = Config::edit(|c| {
-            c.menu_bar.shown = shown;
-            c.menu_bar.swap = swap;
-        });
+        self.keep(
+            move |c| {
+                c.menu_bar.shown = shown;
+                c.menu_bar.swap = swap;
+            },
+            cx,
+        );
         crate::sys::set_menu_bar(swap, shown);
         self.sync();
-        cx.notify();
     }
 
     /// Changes to how windows are placed, each written to the config and
     /// handed to the drags' thread.
     pub fn edit(&mut self, change: impl Fn(&mut Config), cx: &mut Context<Self>) {
-        change(&mut self.cfg);
-        let _ = Config::edit(|c| change(c));
+        self.keep(change, cx);
         self.sync();
-        cx.notify();
     }
 
     /// The drags' thread, the shortcuts and the menu brought in step with
@@ -531,7 +598,10 @@ impl Mado {
     }
 
     /// Another app came to the front.
-    pub fn front_changed(&mut self, front: crate::sys::FrontApp) {
+    pub fn front_changed(&mut self, front: crate::sys::FrontApp, cx: &mut Context<Self>) {
+        // The day's check for a newer version, by a moment that comes many
+        // times a day and needs no clock.
+        self.check_updates_daily(cx);
         // Mado itself in front (its settings): the app before it stays the
         // one the menu names.
         if front.id.starts_with("com.alkalinesoftware.mado") {
@@ -548,23 +618,22 @@ impl Mado {
     /// The app in front left alone, or no longer.
     pub fn toggle_ignore(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.front.as_ref().map(|f| f.id.clone()).filter(|id| !id.is_empty()) else { return };
-        self.edit(
-            move |c| {
-                if let Some(at) = c.ignored.iter().position(|x| *x == id) {
-                    c.ignored.remove(at);
-                } else {
-                    c.ignored.push(id.clone());
-                }
-            },
-            cx,
-        );
+        let on = !self.cfg.ignores(&id);
+        self.ignore(&id, on, cx);
+    }
+
+    /// An app left alone, or no longer, from the menu or the settings' list.
+    pub fn ignore(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        self.edit(move |c| c.ignore(&id, on), cx);
         self.apply_shortcuts();
     }
 
     /// The menu bar item's menu, in the settings' order: each group's
     /// actions with a line between the groups, each with its picture and
     /// its shortcut. Then the app in front to leave alone, the settings,
-    /// About and Quit.
+    /// About, the updates, which name a newer version while one waits, and
+    /// Quit.
     pub fn menu_lines(&self) -> Vec<crate::sys::MenuLine> {
         use crate::sys::MenuLine;
         use mado_core::action::Group;
@@ -584,6 +653,13 @@ impl Mado {
         }
         lines.push(MenuLine::Item { key: "settings".into(), title: t("Settings…").into(), icon: icon("icons/settings.svg"), keys: None, checked: false, enabled: true });
         lines.push(MenuLine::Item { key: "about".into(), title: t("About Mado").into(), icon: icon("icons/info.svg"), keys: None, checked: false, enabled: true });
+        if !update::from_store() {
+            let (title, path) = match &self.update.found {
+                Some(v) => (tf("Update to {version}…", &[("version", v)]), "icons/download.svg"),
+                None => (t("Check for Updates…").into(), "icons/refresh.svg"),
+            };
+            lines.push(MenuLine::Item { key: "updates".into(), title, icon: icon(path), keys: None, checked: false, enabled: true });
+        }
         lines.push(MenuLine::Item { key: "quit".into(), title: t("Quit Mado").into(), icon: icon("icons/logout.svg"), keys: Shortcut::from_config("cmd-q"), checked: false, enabled: true });
         lines
     }
@@ -594,6 +670,7 @@ impl Mado {
             "quit" => cx.quit(),
             "settings" => self.open_settings(None, cx),
             "about" => self.open_settings(Some("about"), cx),
+            "updates" => self.show_updates(cx),
             "ignore" => self.toggle_ignore(cx),
             other => {
                 if let Some(a) = Action::from_key(other) {
@@ -629,24 +706,25 @@ impl Mado {
         crate::sys::in_dock(false);
     }
 
-    fn check_updates_later(&self, cx: &mut Context<Self>) {
-        if update::from_store() {
+    /// The settings on the updates: a newer version that waits is on its
+    /// button there, and with none known one is looked for.
+    pub(crate) fn show_updates(&mut self, cx: &mut Context<Self>) {
+        self.open_settings(Some("about"), cx);
+        if self.update.found.is_none() && !self.update.checking && !update::from_store() {
+            self.check_updates(true, cx);
+        }
+    }
+
+    /// A newer version looked for once a day while that is on, at launch and
+    /// as apps come forward; a check that failed is tried again an hour on.
+    fn check_updates_daily(&self, cx: &mut Context<Self>) {
+        let lately = self.update.tried.is_some_and(|at| at.elapsed() < Duration::from_secs(3600));
+        if self.probe || lately || !self.cfg.app.check_updates || self.update.checking || self.update.installing || update::from_store() {
             return;
         }
         let state = update::UpdateState::load();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.);
         if now - state.last_check < 86_400. {
-            if update::is_newer(&state.latest, update::current_version()) {
-                let latest = state.latest.clone();
-                cx.spawn(async move |this, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.update.found = Some(latest);
-                        this.update.said.set(Said::New);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -661,6 +739,7 @@ impl Mado {
     /// reached.
     pub(crate) fn check_updates(&mut self, asked: bool, cx: &mut Context<Self>) {
         self.update.checking = true;
+        self.update.tried = Some(Instant::now());
         self.update.outcome = None;
         self.update.said.set(Said::New);
         cx.notify();
@@ -683,6 +762,8 @@ impl Mado {
                     Err(e) => this.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &e)]))),
                 }
                 this.update.said.set(Said::New);
+                // The menu names what was found.
+                this.sync();
                 cx.notify();
             });
         })
@@ -744,104 +825,83 @@ impl Mado {
 
     // -- probes ------------------------------------------------------------------
 
-    /// For a script: states drawn without the person's hands, by name
-    /// (`MADO_GO=untrusted;record`).
-    pub fn go(&mut self, steps: &str, cx: &mut Context<Self>) {
-        for step in steps.split(';') {
-            match step {
-                // Accessibility drawn as not given, and as after one Allow.
-                "untrusted" | "asked" => {
-                    self.trust_drawn = true;
-                    self.trusted = false;
-                    self.asked_trust = step == "asked";
-                }
-                // The first shortcut on the page waiting for keys.
-                "record" => {
-                    self.recording = Some(self.picked);
-                }
-                // A press that cannot be a shortcut, on the first row.
-                "wrong" => {
-                    self.recording = Some(self.picked);
-                    self.say_record(Some((self.picked, t(mado_core::shortcut::Invalid::NoModifier.said()).to_string())));
-                }
-                // An action run on the window in front, a second after the
-                // settings open: a probe copy is in front, so it moves its
-                // own window, and the dev log says where it went.
-                _ if step.starts_with("run:") => {
-                    if let Some(action) = Action::from_key(&step[4..]) {
-                        let n = self.probe_runs;
-                        self.probe_runs += 1;
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(Duration::from_millis(1000 + 700 * n)).await;
-                            let _ = this.update(cx, |this, cx| this.run(action, cx));
-                        })
-                        .detach();
-                    }
-                }
-                // An action chosen on Shortcuts.
-                _ if step.starts_with("pick:") => {
-                    if let Some(a) = Action::from_key(&step[5..]) {
-                        self.pick(a, cx);
-                    }
-                }
-                // macOS's own tiling drawn as on, whatever the system's is.
-                "tiling" => {
-                    self.tiling_drawn = true;
-                    self.system_tiling = Some(true);
-                }
-                // The footprint over the left half of the probe's own
-                // window, for a picture of it over something known.
-                "footprint" => {
-                    cx.spawn(async move |_, cx| {
-                        cx.background_executor().timer(Duration::from_millis(900)).await;
-                        if let Some((_, f)) = crate::sys::own_window() {
-                            crate::sys::footprint(crate::sys::Footprint::Show(mado_core::layout::Rect::new(f.x + 16., f.y + 60., f.w / 2. - 24., f.h - 76.), None));
-                        }
-                    })
-                    .detach();
-                }
-                // The footprint shown and then put away, as at a drag's
-                // end: gone from the screen after its fade, so the system
-                // sees no window of Mado's but the settings.
-                "footprintgone" => {
-                    cx.spawn(async move |_, cx| {
-                        cx.background_executor().timer(Duration::from_millis(900)).await;
-                        if let Some((_, f)) = crate::sys::own_window() {
-                            crate::sys::footprint(crate::sys::Footprint::Show(mado_core::layout::Rect::new(f.x + 16., f.y + 60., f.w / 2. - 24., f.h - 76.), None));
-                        }
-                        cx.background_executor().timer(Duration::from_millis(900)).await;
-                        crate::sys::footprint(crate::sys::Footprint::Hide);
-                    })
-                    .detach();
-                }
-                // A newer version waits: About's dot, its button and the
-                // link to its notes.
-                "updatefound" => self.update.found = Some("9.9.9".into()),
-                // The Updates button's own press: a real check, fetched.
-                "check" => self.check_updates(true, cx),
-                // Each state the Updates row comes to after a press;
-                // nothing is fetched.
-                "checking" => self.update.checking = true,
-                "uptodate" => self.update.outcome = Some(Outcome::UpToDate),
-                "checkfailed" => self.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &"GitHub answered 404")]))),
-                "downloading" | "installing" => {
-                    self.update.found = Some("9.9.9".into());
-                    self.update.installing = true;
-                    self.update.progress = (step == "downloading").then_some(100);
-                }
-                "installfailed" => {
-                    self.update.found = Some("9.9.9".into());
-                    self.update.outcome = Some(Outcome::InstallFailed(tf("The update did not go through: {e}", &[("e", &"the disk image could not be opened")])));
-                }
-                // Open at login refused by the system.
-                "loginrefused" => self.login_said = Some("Operation not permitted".into()),
-                "menu" => {
-                    let entries = vec![Entry::choice("system", "icons/globe.svg", t("System")), Entry::Rule];
-                    self.menus.show("language", point(px(600.), px(46.)), entries);
-                }
-                _ => {}
+    /// For a script: a state drawn, or a thing done, without the person's
+    /// hands, by name (`main::play`, `docs/probing.md`).
+    pub fn go(&mut self, step: &str, cx: &mut Context<Self>) {
+        match step {
+            // Accessibility drawn as not given, and as after one Allow.
+            "untrusted" | "asked" => {
+                self.trust_drawn = true;
+                self.trusted = false;
+                self.asked_trust = step == "asked";
             }
+            // The first shortcut on the page waiting for keys.
+            "record" => {
+                self.recording = Some(self.picked);
+            }
+            // A press that cannot be a shortcut, on the first row.
+            "wrong" => {
+                self.recording = Some(self.picked);
+                self.say_record(Some((self.picked, t(mado_core::shortcut::Invalid::NoModifier.said()).to_string())));
+            }
+            // An action run as its shortcut runs it: on the window of
+            // `MADO_ONLY`'s app, else on the probe's own when it is in front.
+            _ if step.starts_with("run:") => {
+                if let Some(action) = Action::from_key(&step[4..]) {
+                    self.run(action, cx);
+                }
+            }
+            // An action chosen on Shortcuts.
+            _ if step.starts_with("pick:") => {
+                if let Some(a) = Action::from_key(&step[5..]) {
+                    self.pick(a, cx);
+                }
+            }
+            // macOS's own tiling drawn as on, whatever the system's is.
+            "tiling" => {
+                self.tiling_drawn = true;
+                self.system_tiling = Some(true);
+            }
+            // The footprint over the left half of the probe's own window, for a
+            // picture of it over something known; put away, as at a drag's end;
+            // and as the sign that a window was not moved.
+            "footprint" | "footprintgone" | "refuse" => {
+                let news = match crate::sys::own_window() {
+                    _ if step == "footprintgone" => crate::sys::Footprint::Hide,
+                    Some((_, f)) if step == "refuse" => crate::sys::Footprint::Refuse(f),
+                    Some((_, f)) => crate::sys::Footprint::Show(mado_core::layout::Rect::new(f.x + 16., f.y + 60., f.w / 2. - 24., f.h - 76.), None),
+                    None => return,
+                };
+                crate::sys::footprint(news);
+            }
+            // An app left alone, as the settings' list leaves it.
+            _ if step.starts_with("ignore:") => self.ignore(&step[7..], true, cx),
+            // What went wrong, said over the page.
+            "trouble" => self.say(tf("The settings could not be written: {e}", &[("e", &"Operation not permitted (os error 1)")]), cx),
+            // A newer version waits: About's dot, its button and the
+            // link to its notes.
+            "updatefound" => self.update.found = Some("9.9.9".into()),
+            // The Updates button's own press: a real check, fetched.
+            "check" => self.check_updates(true, cx),
+            // Each state the Updates row comes to after a press;
+            // nothing is fetched.
+            "checking" => self.update.checking = true,
+            "uptodate" => self.update.outcome = Some(Outcome::UpToDate),
+            "checkfailed" => self.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &"GitHub answered 404")]))),
+            "downloading" | "installing" => {
+                self.update.found = Some("9.9.9".into());
+                self.update.installing = true;
+                self.update.progress = (step == "downloading").then_some(100);
+            }
+            "installfailed" => {
+                self.update.found = Some("9.9.9".into());
+                self.update.outcome = Some(Outcome::InstallFailed(tf("The update did not go through: {e}", &[("e", &"the disk image could not be opened")])));
+            }
+            // Open at login refused by the system.
+            "loginrefused" => self.login_said = Some("Operation not permitted".into()),
+            other => eprintln!("mado: no such step: {other}"),
         }
+        self.sync();
         cx.notify();
     }
 }

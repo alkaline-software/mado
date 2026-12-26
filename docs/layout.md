@@ -18,17 +18,19 @@ crates/mado-app/           the window
   src/main.rs                start-up, the hot keys' and the menu bar's channels, the menus, the probe's variables
   src/mado.rs                the app's one `Mado`: shortcuts, moves, the menu's lines, Ignore, Accessibility, login, updates, probe steps
   src/settings.rs            the settings window: General, Actions (the shortcuts' hero and palette, the snap areas), About
-  src/widgets.rs             the shared drawing: choice_pill, key_caps, key_text, tip, page_in, Motion
-  src/menu.rs                the app's own list (the language), in and out in motion
+  src/widgets.rs             the shared drawing: the studio's lights and clocks, choice_pill, key_caps, key_text, tip, page_in, Motion
+  src/menu.rs                the list a field drops (the language, the apps to ignore), with the keyboard along it
+  src/scroll.rs              the studio's router of the wheel, a gesture staying in the scroller it began in
   src/look.rs fonts.rs       the appearance and the rose accent; the faces carried
-  src/assets.rs i18n.rs      the icons built in; the window's words in eight languages
+  src/assets.rs i18n.rs      where a picture is found: assets/, the studio's icons, the toolkit's; the window's words in eight languages
   src/licenses.rs            the notices of what the app is made with (assets/licenses.txt), opened from About
   src/sys.rs                 every call to the system, a body for each; the Mac's in sys/
-  src/sys/                   ax.rs, place.rs, hotkeys.rs, keys.rs, snap.rs, footprint.rs, status_item.rs
+  src/sys/                   ax.rs, apps.rs (which apps may be moved, the running ones, the note of an enhanced mode), place.rs, hotkeys.rs, keys.rs, snap.rs, footprint.rs, status_item.rs
   src/csd.rs ui_state.rs     the window's own buttons where the system draws none; what is remembered
-  assets/ themes/ locales/   icons, each action's picture, the app icon, the menu bar image; the palette; the words
+  assets/ themes/ locales/   each action's picture and the pointer, the app icon, the menu bar image; the palette; the words
   macos/                     the Info.plist additions (LSUIElement, the languages)
-vendor/                    gpui-component and block, each with an UPSTREAM.md
-scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, make-icon.sh and icon/, make-readme-gif.sh and readme/, actions/icons.py, dmg/, release-*.sh, licenses.R and licenses/ (the notices of all that is linked in)
+crates/icons/              the studio's icons, the same crate in every product
+vendor/                    gpui, gpui-component and block, each with an UPSTREAM.md
+scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, film.R and languages.R (a probe's pictures checked), make-icon.sh and icon/, make-readme-gif.sh and readme/, icons/ (actions.R draws the actions' pictures from actions.tsv), dmg/, release-*.sh, licenses.R and licenses/ (the notices of all that is linked in)
 docs/                      attribution.md, design.md, placing.md, platform.md, probing.md, optimize.md, release.md
 ```

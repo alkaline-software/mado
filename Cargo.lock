@@ -2680,6 +2680,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "icons"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "usvg 0.46.0",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3436,6 +3447,7 @@ dependencies = [
  "gpui-component",
  "gpui-component-assets",
  "gpui_platform",
+ "icons",
  "mado-core",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
@@ -3456,7 +3468,6 @@ dependencies = [
 name = "mado-core"
 version = "0.1.5"
 dependencies = [
- "anyhow",
  "dirs 5.0.1",
  "serde",
  "serde_json",

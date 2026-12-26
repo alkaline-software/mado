@@ -835,5 +835,158 @@
     "fr": "Masqué, rouvrez Mado pour voir les réglages.",
     "de": "Ausgeblendet: Mado erneut öffnen, um die Einstellungen zu sehen.",
     "es": "Si está oculto, vuelve a abrir Mado para ver los ajustes."
+  },
+  "Edit": {
+    "zh-Hans": "编辑",
+    "zh-Hant": "編輯",
+    "ja": "編集",
+    "ko": "편집",
+    "fr": "Édition",
+    "de": "Bearbeiten",
+    "es": "Edición"
+  },
+  "Undo": {
+    "zh-Hans": "撤销",
+    "zh-Hant": "還原",
+    "ja": "取り消す",
+    "ko": "실행 취소",
+    "fr": "Annuler",
+    "de": "Widerrufen",
+    "es": "Deshacer"
+  },
+  "Redo": {
+    "zh-Hans": "重做",
+    "zh-Hant": "重做",
+    "ja": "やり直す",
+    "ko": "실행 복귀",
+    "fr": "Rétablir",
+    "de": "Wiederholen",
+    "es": "Rehacer"
+  },
+  "Cut": {
+    "zh-Hans": "剪切",
+    "zh-Hant": "剪下",
+    "ja": "カット",
+    "ko": "잘라내기",
+    "fr": "Couper",
+    "de": "Ausschneiden",
+    "es": "Cortar"
+  },
+  "Copy": {
+    "zh-Hans": "拷贝",
+    "zh-Hant": "拷貝",
+    "ja": "コピー",
+    "ko": "복사",
+    "fr": "Copier",
+    "de": "Kopieren",
+    "es": "Copiar"
+  },
+  "Paste": {
+    "zh-Hans": "粘贴",
+    "zh-Hant": "貼上",
+    "ja": "ペースト",
+    "ko": "붙여넣기",
+    "fr": "Coller",
+    "de": "Einsetzen",
+    "es": "Pegar"
+  },
+  "Select All": {
+    "zh-Hans": "全选",
+    "zh-Hant": "全選",
+    "ja": "すべてを選択",
+    "ko": "전체 선택",
+    "fr": "Tout sélectionner",
+    "de": "Alles auswählen",
+    "es": "Seleccionar todo"
+  },
+  "Zoom": {
+    "zh-Hans": "缩放",
+    "zh-Hant": "縮放",
+    "ja": "拡大/縮小",
+    "ko": "확대/축소",
+    "fr": "Réduire/agrandir",
+    "de": "Zoomen",
+    "es": "Zoom"
+  },
+  "Help": {
+    "zh-Hans": "帮助",
+    "zh-Hant": "說明",
+    "ja": "ヘルプ",
+    "ko": "도움말",
+    "fr": "Aide",
+    "de": "Hilfe",
+    "es": "Ayuda"
+  },
+  "Report a Problem…": {
+    "zh-Hans": "报告问题…",
+    "zh-Hant": "回報問題…",
+    "ja": "問題を報告…",
+    "ko": "문제 신고…",
+    "fr": "Signaler un problème…",
+    "de": "Problem melden…",
+    "es": "Informar de un problema…"
+  },
+  "Check for Updates…": {
+    "zh-Hans": "检查更新…",
+    "zh-Hant": "檢查更新…",
+    "ja": "アップデートを確認…",
+    "ko": "업데이트 확인…",
+    "fr": "Rechercher des mises à jour…",
+    "de": "Nach Updates suchen…",
+    "es": "Buscar actualizaciones…"
+  },
+  "The settings could not be written: {e}": {
+    "zh-Hans": "无法写入设置：{e}",
+    "zh-Hant": "無法寫入設定：{e}",
+    "ja": "設定を書き込めませんでした：{e}",
+    "ko": "설정을 저장하지 못했습니다: {e}",
+    "fr": "Les réglages n’ont pas pu être écrits : {e}",
+    "de": "Die Einstellungen konnten nicht geschrieben werden: {e}",
+    "es": "No se pudieron guardar los ajustes: {e}"
+  },
+  "Nothing here opens {what}.": {
+    "zh-Hans": "没有应用可以打开 {what}。",
+    "zh-Hant": "沒有 App 可以打開 {what}。",
+    "ja": "{what} を開くアプリがありません。",
+    "ko": "{what}을(를) 열 수 있는 앱이 없습니다.",
+    "fr": "Aucune app n’ouvre {what}.",
+    "de": "Keine App öffnet {what}.",
+    "es": "Ninguna app abre {what}."
+  },
+  "Apps": {
+    "zh-Hans": "应用",
+    "zh-Hant": "App",
+    "ja": "アプリ",
+    "ko": "앱",
+    "fr": "Apps",
+    "de": "Apps",
+    "es": "Apps"
+  },
+  "None|apps": {
+    "zh-Hans": "无",
+    "zh-Hant": "無",
+    "ja": "なし",
+    "ko": "없음",
+    "fr": "Aucune",
+    "de": "Keine",
+    "es": "Ninguna"
+  },
+  "Update to {version}…": {
+    "zh-Hans": "更新到 {version}…",
+    "zh-Hant": "更新到 {version}…",
+    "ja": "{version} にアップデート…",
+    "ko": "{version}(으)로 업데이트…",
+    "fr": "Passer à la {version}…",
+    "de": "Auf {version} aktualisieren …",
+    "es": "Actualizar a {version}…"
+  },
+  "Ignore": {
+    "zh-Hans": "忽略",
+    "zh-Hant": "忽略",
+    "ja": "無視",
+    "ko": "무시",
+    "fr": "Ignorer",
+    "de": "Ignorieren",
+    "es": "Ignorar"
   }
 }

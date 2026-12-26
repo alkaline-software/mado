@@ -9,7 +9,8 @@
 //! while it fades in, over 280 ms, as macOS's own tiling shows where a
 //! window will go; it slides to the next area over 220 ms and fades out
 //! over 160 ms, all on the studio's curve (ease out quint, as
-//! cubic-bezier 0.23, 1, 0.32, 1). Faded out it is ordered out, and kept
+//! cubic-bezier 0.23, 1, 0.32, 1). It is also the sign that a window was not
+//! moved (`refuse`). Faded out it is ordered out, and kept
 //! for the next drag. A window ordered in at no opacity is still one on
 //! the screen to the system: with it there, the system told Mado opened
 //! again (from Finder, Spotlight or the Dock) that it had a window open,
@@ -207,3 +208,42 @@ pub fn hide() {
     NSAnimationContext::runAnimationGroup_completionHandler(&group(160, EASE, move || fading.animator().setAlphaValue(0.)), Some(&done));
 }
 
+/// The sign that a window was not moved: the footprint over the window
+/// itself, shaken a little from side to side as the Mac shakes a login that
+/// was not right, and gone. For a person who asked for less motion it only
+/// comes and goes.
+pub fn refuse(at: &Rect) {
+    /// Each step's place off the window, in points, and how long it takes.
+    const STEPS: [f64; 5] = [7., -6., 4., -2., 0.];
+    const STEP: u64 = 55;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let window = panel(mtm, dark(mtm));
+    let home = cocoa(at, mtm);
+    let turn = TURN.with(|t| {
+        t.set(t.get() + 1);
+        t.get()
+    });
+    window.setAlphaValue(0.);
+    window.setFrame_display(home, true);
+    window.orderFrontRegardless();
+    let coming = window.clone();
+    animate(90, move || coming.animator().setAlphaValue(1.));
+    let still = objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+    fn step(window: Retained<NSWindow>, home: NSRect, turn: u64, i: usize, still: bool) {
+        if TURN.with(|t| t.get()) != turn {
+            return;
+        }
+        let Some(off) = STEPS.get(i) else { return hide() };
+        let off = if still { 0. } else { *off };
+        let to = NSRect::new(NSPoint::new(home.origin.x + off, home.origin.y), home.size);
+        let (w, next) = (window.clone(), window);
+        let done = block2::RcBlock::new(move || step(next.clone(), home, turn, i + 1, still));
+        NSAnimationContext::runAnimationGroup_completionHandler(&group(STEP, (0.37, 0., 0.63, 1.), move || w.animator().setFrame_display(to, true)), Some(&done));
+    }
+    step(window, home, turn, 0, still);
+}
+
+/// The footprint's window number while it is on the screen, for a probe.
+pub fn number() -> Option<u32> {
+    PANEL.with(|p| p.borrow().as_ref().filter(|(w, _)| w.isVisible()).and_then(|(w, _)| u32::try_from(w.windowNumber()).ok()))
+}

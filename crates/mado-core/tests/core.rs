@@ -40,6 +40,29 @@ fn a_file_with_a_field_missing_still_loads() {
     assert_eq!(cfg.shortcut(Action::LeftHalf), Action::LeftHalf.default_shortcut());
 }
 
+/// What a person chose stays, whatever became of another value.
+#[test]
+fn one_value_that_cannot_be_read_takes_no_other_with_it() {
+    let (_dir, _g) = isolated();
+    std::fs::write(paths::config_file(), r#"{"app": {"appearance": "dark", "check_updates": "daily"}, "snapping": "off", "ignored": ["a.b"], "shortcuts": {"center": "cmd-alt-c"}, "menu_bar": {"shown": false, "swap": 2}}"#).unwrap();
+    let cfg = Config::load();
+    assert_eq!(cfg.app.appearance, "dark");
+    assert!(cfg.app.check_updates && cfg.snapping.on && !cfg.menu_bar.shown && !cfg.menu_bar.swap);
+    assert_eq!(cfg.ignored, ["a.b"]);
+    assert_eq!(cfg.shortcut(Action::Center), Shortcut::from_config("cmd-alt-c"));
+}
+
+#[test]
+fn an_app_is_ignored_once_and_no_longer() {
+    let mut cfg = Config::default();
+    cfg.ignore("a", true);
+    cfg.ignore("a", true);
+    assert_eq!(cfg.ignored, ["a"]);
+    assert!(cfg.ignores("a"));
+    cfg.ignore("a", false);
+    assert!(cfg.ignored.is_empty());
+}
+
 #[test]
 fn an_override_is_never_written_back() {
     let (_dir, _g) = isolated();

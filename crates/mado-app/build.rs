@@ -10,5 +10,6 @@ fn main() {
             println!("cargo:warning=icon resource not embedded: {e}");
         }
     }
-    println!("cargo:rerun-if-changed=assets/icon/icon.ico");
+    // Cargo knows the files a build read and not the ones that came after.
+    println!("cargo:rerun-if-changed=assets");
 }

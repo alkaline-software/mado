@@ -12,7 +12,86 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::NSScreen;
 
 use super::ax::{Element, API_DISABLED};
-use super::Refused;
+use super::{apps, Refused};
+
+/// How many moves are being carried out now, in any thread.
+static MOVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct Move;
+
+impl Move {
+    fn begin() -> Move {
+        MOVING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Move
+    }
+}
+
+impl Drop for Move {
+    fn drop(&mut self) {
+        MOVING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Waits for the moves under way, a second and a half at most: at quit, on
+/// the main thread. A position and a size are two calls, and an app ended
+/// between them left the window at its new place in its old size, or the
+/// rest of a tiling where it was.
+pub fn finish() {
+    let until = std::time::Instant::now() + Duration::from_millis(1500);
+    while MOVING.load(std::sync::atomic::Ordering::SeqCst) > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// An app out of its enhanced mode while its windows move (`apply`), and
+/// back in it when this is let go of, by a panic too. An assistive tool put
+/// it there and its person needs it, so the app is written down for as long
+/// as it is out: a Mado ended meanwhile puts it back at its next launch
+/// (`enhanced_given_back`).
+struct Plain(Element, apps::Named);
+
+impl Plain {
+    fn hold(app: &Element) -> Option<Plain> {
+        if app.bool("AXEnhancedUserInterface") != Some(true) {
+            return None;
+        }
+        let who = apps::named(app.pid()?)?;
+        apps::note_enhanced(|all| all.push(who.clone()));
+        app.set_bool("AXEnhancedUserInterface", false);
+        Some(Plain(app.clone(), who))
+    }
+}
+
+impl Drop for Plain {
+    fn drop(&mut self) {
+        // One that does not answer stays written down.
+        if self.0.set_bool("AXEnhancedUserInterface", true) {
+            apps::note_enhanced(|all| {
+                if let Some(at) = all.iter().position(|a| *a == self.1) {
+                    all.remove(at);
+                }
+            });
+        }
+    }
+}
+
+/// The apps a Mado that ended in the middle of a move left out of their
+/// enhanced mode, put back in it. Once, at launch, off the main thread.
+pub fn enhanced_given_back() {
+    // Nothing can be given back without it, and the note waits.
+    if !super::ax::trusted() {
+        return;
+    }
+    for who in apps::enhanced_noted() {
+        if apps::named(who.pid).as_ref() == Some(&who) {
+            if let Some(app) = Element::app(who.pid) {
+                app.set_bool("AXEnhancedUserInterface", true);
+                super::log(format_args!("enhanced mode given back to {}", who.id));
+            }
+        }
+    }
+    apps::note_enhanced(|all| all.clear());
+}
 
 /// Every screen, its frame and the part a window may use, in the
 /// Accessibility API's points: from the main screen's top left, y going
@@ -253,22 +332,13 @@ pub fn own_settled(memory: &Mutex<Memory>, plan: &Plan, screens: &[Screen]) {
 /// that refused its size is kept at the screen's edges the plan put it at
 /// (`layout::settle`).
 pub fn apply(app: Option<&Element>, window: &Element, plan: &Plan, screens: &[Screen]) -> Rect {
-    let enhanced = app.is_some_and(|a| a.bool("AXEnhancedUserInterface") == Some(true));
-    if enhanced {
-        if let Some(a) = app {
-            a.set_bool("AXEnhancedUserInterface", false);
-        }
-    }
+    let _move = Move::begin();
+    let _plain = app.and_then(Plain::hold);
     set_frame(window, &plan.frame, screens);
     let mut took = frame_of(window).unwrap_or(plan.frame);
     if let Some(at) = screens.get(plan.screen).and_then(|s| layout::settle(&plan.frame, &took, &s.area)) {
         window.set_position(at.x, at.y);
         took = frame_of(window).unwrap_or(at);
-    }
-    if enhanced {
-        if let Some(a) = app {
-            a.set_bool("AXEnhancedUserInterface", true);
-        }
     }
     took
 }
@@ -279,7 +349,14 @@ pub fn apply(app: Option<&Element>, window: &Element, plan: &Plan, screens: &[Sc
 /// element cannot answer (Emaki, in some of its sessions) fails it with
 /// `kAXErrorCannotComplete` while its windows still answer, so a
 /// shortcut there did nothing until its focus moved.
+///
+/// A probe copy has the app `MADO_ONLY` names, in front or not, and Mado's
+/// own; the person's windows are never its to move.
 fn front_app() -> Result<Element, Refused> {
+    if super::probe() {
+        let pid = apps::only().or_else(|| objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier()).filter(|p| *p == std::process::id() as i32));
+        return pid.and_then(Element::app).ok_or(Refused::NoWindow);
+    }
     let pid = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier());
     if let Some(app) = pid.filter(|p| *p > 0).and_then(Element::app) {
         return Ok(app);
@@ -307,6 +384,7 @@ fn front_window(app: &Element) -> Result<Element, i32> {
 /// is only tried: the main thread never waits on it. What it did comes
 /// back: the plan, and whether the window is still being carried.
 pub fn front(action: Action, screens: &[Screen], memory: &Mutex<Memory>, own: bool) -> Result<(Plan, bool), Refused> {
+    let _move = Move::begin();
     let mut memory = if own {
         match memory.try_lock() {
             Ok(m) => m,
@@ -354,9 +432,29 @@ pub fn front(action: Action, screens: &[Screen], memory: &Mutex<Memory>, own: bo
         Some(t) if plan.action != Action::Restore || t.near(&plan.frame) => t,
         _ => apply(Some(&app), &window, &plan, screens),
     };
+    if layout::stuck(&plan.frame, &before, &took) {
+        super::log(format_args!("{}: {before:?} would not go to {:?}", action.key(), plan.frame));
+        return Err(Refused::Stuck);
+    }
     memory.done(id, &plan, before, took, true);
     super::log(format_args!("{}: {} {before:?} -> {took:?} (asked {:?} as {})", action.key(), window.string("AXTitle").unwrap_or_default(), plan.frame, plan.action.key()));
     Ok((plan, false))
+}
+
+/// Where the window in front is, for the sign that it was not moved
+/// (`footprint::refuse`): as it says, else as the window server has it, for
+/// an app that does not answer.
+pub fn front_frame() -> Option<Rect> {
+    let app = front_app().ok()?;
+    let said = front_window(&app).ok().and_then(|w| frame_of(&w));
+    said.or_else(|| app.pid().and_then(super::ax::frame_on_screen))
+}
+
+/// The window of a probe's app put with its top left at a point.
+pub fn carry_front(x: f64, y: f64) {
+    if let Some(w) = super::probe().then(front_app).and_then(Result::ok).and_then(|a| front_window(&a).ok()) {
+        w.set_position(x, y);
+    }
 }
 
 /// Every window on one screen tiled by `action` (Tile in Rows, in
@@ -367,6 +465,7 @@ pub fn front(action: Action, screens: &[Screen], memory: &Mutex<Memory>, own: bo
 /// move on the main thread alone. Each is noted as a move, so Restore
 /// puts it back. How many were placed comes back.
 pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer: (f64, f64)) -> Result<usize, Refused> {
+    let _move = Move::begin();
     let mut memory = memory.lock().unwrap_or_else(|e| e.into_inner());
     let own = std::process::id() as i32;
     let front = match front_app() {
@@ -382,7 +481,7 @@ pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer:
     let shown = super::ax::windows_on_screen();
     let mut pids: Vec<i32> = Vec::new();
     for (pid, _) in &shown {
-        if *pid != own && !pids.contains(pid) {
+        if *pid != own && !pids.contains(pid) && apps::may_move(*pid) {
             pids.push(*pid);
         }
     }
@@ -409,11 +508,10 @@ pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer:
     let before: Vec<Rect> = found.iter().map(|f| f.3).collect();
     let frames = layout::tile(action, &before, &area);
     // Each app out of its enhanced mode while its windows move (`apply`).
-    let mut enhanced: Vec<&Element> = Vec::new();
+    let mut out: Vec<Plain> = Vec::new();
     for (app, ..) in &found {
-        if !enhanced.iter().any(|a| a.pid() == app.pid()) && app.bool("AXEnhancedUserInterface") == Some(true) {
-            app.set_bool("AXEnhancedUserInterface", false);
-            enhanced.push(app);
+        if !out.iter().any(|p| p.0.pid() == app.pid()) {
+            out.extend(Plain::hold(app));
         }
     }
     for ((app, w, id, was), frame) in found.iter().zip(frames) {
@@ -421,9 +519,7 @@ pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer:
         let took = apply(Some(app), w, &plan, screens);
         memory.done(*id, &plan, *was, took, true);
     }
-    for app in enhanced {
-        app.set_bool("AXEnhancedUserInterface", true);
-    }
+    drop(out);
     super::log(format_args!("{}: {} windows on screen {here}", action.key(), found.len()));
     Ok(found.len())
 }
@@ -478,15 +574,32 @@ pub fn own_snapped(memory: &Mutex<Memory>, id: u64, before: Rect, plan: &Plan, s
     false
 }
 
-/// Whether the left button is held, as the window server has it. On the
-/// main thread.
+/// Whether the left button is held, as the window server has it. From any
+/// thread.
 pub fn left_button_down() -> bool {
-    objc2_app_kit::NSEvent::pressedMouseButtons() & 1 != 0
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+    }
+    unsafe { CGEventSourceButtonState(0, 0) }
+}
+
+/// Whether Esc is held: a drag of Mado's own window is given up by it, and
+/// reaches no monitor.
+pub fn escape_down() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+    }
+    unsafe { CGEventSourceKeyState(0, mado_core::shortcut::ESCAPE) }
 }
 
 /// A dragged window let go over a snap area: put at the plan's frame. The
 /// place Restore goes back to is the one the drag noted as it began.
-pub fn snapped(window: &Element, plan: &Plan, before: Rect, screens: &[Screen], memory: &Mutex<Memory>) {
+///
+/// False when it would not go there.
+pub fn snapped(window: &Element, plan: &Plan, before: Rect, screens: &[Screen], memory: &Mutex<Memory>) -> bool {
+    let _move = Move::begin();
     let app = window.pid().and_then(|pid| super::ax::Element::app(pid));
     // The release reaches Mado as the drag ends, and an app that drags its
     // own window (a title bar of its own) may move it once more after.
@@ -508,8 +621,13 @@ pub fn snapped(window: &Element, plan: &Plan, before: Rect, screens: &[Screen], 
             _ => break,
         }
     }
+    if layout::stuck(&plan.frame, &from, &took) {
+        super::log(format_args!("snap {}: {from:?} would not go to {:?}", plan.action.key(), plan.frame));
+        return false;
+    }
     memory.lock().unwrap_or_else(|e| e.into_inner()).done(window.window_id(), plan, before, took, false);
     super::log(format_args!("snap {}: {before:?} -> {took:?}", plan.action.key()));
+    true
 }
 
 /// Waits, a fifth of a second at most, until a window's frame reads the

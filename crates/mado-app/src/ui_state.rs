@@ -22,7 +22,7 @@ fn file() -> std::path::PathBuf {
 
 impl UiState {
     pub fn load() -> Self {
-        paths::read_json(&file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        paths::read_as(&file())
     }
 
     pub fn save(&self) {

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.6
+
+1. **A sign where a window cannot be moved.** The outline that shows where a window will go shakes over one its app holds in place.
+2. **The apps Mado ignores** are listed in the settings, on General, where any of them can be added or taken off.
+3. **Updates in the menu.** The menu bar's menu checks for updates and names a newer version while one waits.
+4. **Shortcuts come back by themselves** after you leave the settings with one waiting for its keys.
+5. **Nothing left behind.** The outline of a drag goes even when the system never says the button was let go, and a window on its way is let arrive when Mado quits.
+6. **Restore finds a screen.** A window whose display was unplugged comes back on one that is there.
+7. **New icons**, the studio's own, and hovers that fade. An update never puts your choices back.
+
 ## v0.1.5
 
 1. **Settings come back with the menu bar item hidden.** Opening Mado again while it runs opens its settings, as it was meant to; after a window had been dragged, it did nothing.
