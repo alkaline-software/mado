@@ -165,7 +165,7 @@ fn snap_picture(what: Snapped, theme: &gpui_component::Theme) -> AnyElement {
         .child(div().absolute().left(px(px_)).top(px(py_)).child(pointer("icons/mac-pointer-halo.svg", white())))
         .child(div().absolute().left(px(px_)).top(px(py_)).child(pointer("icons/mac-pointer.svg", black())))
         // The menu bar's strip and a lit side reach the corners.
-        .child(crate::widgets::round_corners(px(8.), card_ground_seen(theme), Some(theme.foreground.opacity(0.16))))
+        .child(crate::widgets::round_corners(px(7.), card_ground_seen(theme)))
         .into_any_element()
 }
 
@@ -826,7 +826,7 @@ impl Mado {
             .child(div().absolute().top_0().left_0().right_0().h(px(SCREEN_BAR)).bg(theme.foreground.opacity(0.06)))
             .child(plate)
             // The menu bar's strip reaches the top corners.
-            .child(crate::widgets::round_corners(px(10.), card_ground_seen(&theme), Some(theme.foreground.opacity(0.18))));
+            .child(crate::widgets::round_corners(px(9.), card_ground_seen(&theme)));
         // What a press said passes; that the system would not hold the
         // shortcut stays while it is so.
         let words = |l: String| if l.chars().any(|c| matches!(c, '⌘' | '⌥' | '⌃' | '⇧')) { crate::widgets::key_text(&l).into_any_element() } else { l.into_any_element() };

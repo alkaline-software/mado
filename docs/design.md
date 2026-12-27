@@ -124,7 +124,7 @@ Every motion in the window is drawn off a clock of its own in `widgets.rs`, the 
 | The sign that a window was not moved | 275 |
 | A note a press left coming, and going after six seconds (`passing`) | 400, 400 |
 | A segmented control's plate | 220 |
-| A page's content and the section's name fading and rising in | 240 |
+| A page's content and the section's name fading in | 240 |
 | The window fading into a new language | 240 |
 
 - **The first sight plays nothing.** A change is played once, keyed on what changed.

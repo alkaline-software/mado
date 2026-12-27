@@ -3,8 +3,7 @@
 //! or over it where there is more room, its right edge on the field's, over
 //! a clear layer any press puts away.
 //!
-//! It comes in over `MENU_IN`, rising a few pixels into place as it fades in,
-//! and goes out over `MENU_OUT`, fading where it was, both off its own clock
+//! It fades in over `MENU_IN` and out over `MENU_OUT`, where it stands, both off its own clock
 //! on the card itself, so a row keeps its id from coming to going. It has the
 //! keyboard while it is open (`struck`). One longer than its room ends at a
 //! whole row and scrolls.
@@ -233,19 +232,18 @@ fn card<V: 'static>(m: &Menu, going: Option<Instant>, on: Answers<V>, window: &W
         all.into_any_element()
     };
 
-    let (t, rise, moving) = match going {
+    let (t, moving) = match going {
         None => {
             let born = m.born.get().unwrap_or_else(|| {
                 let now = Instant::now();
                 m.born.set(Some(now));
                 now
             });
-            let (t, moving) = run(born, MENU_IN);
-            (t, -6. * (1. - t), moving)
+            run(born, MENU_IN)
         }
         Some(gone) => {
             let (t, moving) = run(gone, MENU_OUT);
-            (1. - t, 0., moving)
+            (1. - t, moving)
         }
     };
     let wide = m.under.size.width.max(px(LEAST));
@@ -255,7 +253,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Instant>, on: Answers<V>, window: &W
     let card = div()
         .id(ElementId::Name(format!("menu-{}", m.what).into()))
         .absolute()
-        .top(px(top + rise))
+        .top(px(top))
         .left(m.under.right() - wide)
         .w(wide)
         .p(px(PAD))
