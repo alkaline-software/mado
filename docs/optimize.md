@@ -27,6 +27,14 @@ About keeping Mado fast and light: the three aims of a pass, how one is done, an
 
 Newest first.
 
+### v0.1.6, 2026-12-28: what fades stays
+
+From the entry below to the commit that adds this one: menus, sheets and pages that fade where they stand, a box's edge drawn once, and the shared engine and toolkit. Nothing was found to make faster: each change takes something away from a frame (an offset, a second edge) and adds no call to one.
+
+The engine's part of it (a box's round corners told to what is laid in it, a scroll bar that asks for them, a frame owed when no drawable was had) was timed in Sekai, the build before this work beside this one, turn about: a frame of six kinds of file within 0.03 ms of what it was, the launch the same, nothing taken at rest (`sekai/docs/optimize.md`). The look for what clashes is a debug build's alone.
+
+Left for later: nothing.
+
 ### v0.1.6, 2026-12-27: the fourth pass
 
 Covered `bec7966..592ae67` and the commit that adds this entry: gpui 0.3.0 and the toolkit 1.1.0, the sign that a window was not moved, the apps to ignore in the settings, what is put back after a crash, the menus, the studio's icons and motion. And what the first pass left, which a probe can try now that it moves the windows of an app made for it (`MADO_ONLY`).
