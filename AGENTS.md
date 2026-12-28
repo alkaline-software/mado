@@ -60,7 +60,7 @@ A subagent handed work on a file is told to read its doc too.
 
 The tree of the repository, a line a file: `docs/layout.md`.
 
-`crates/icons` is the studio's, the same byte for byte in every product, and so are `vendor/` and what `widgets.rs` and `scroll.rs` take from the standards' template: a change goes back there (`Rscript scripts/shared.R ../mado`, run in `standards`, says where a copy differs).
+`crates/icons` is the studio's, the same byte for byte in every product, and so are `crates/settings-panel`, `vendor/` and what `widgets.rs` and `scroll.rs` take from the standards' template: a change goes back there (`Rscript scripts/shared.R ../mado`, run in `standards`, says where a copy differs).
 
 ## Running it
 

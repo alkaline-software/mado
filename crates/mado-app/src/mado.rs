@@ -25,7 +25,7 @@ use mado_core::update;
 use crate::i18n::{t, tf};
 use crate::menu::Menus;
 use crate::scroll::Scrollers;
-use crate::settings::Said;
+use settings_panel::Said;
 use crate::widgets::{Glide, Motion, SLIDE};
 
 actions!(mado, [OpenSettings, Escape]);
@@ -81,14 +81,14 @@ pub struct Mado {
     pub(crate) at_login: bool,
     pub(crate) login_said: Option<String>,
     /// Where the mark of a refused Open at login is in its time
-    /// (`settings::passing`); `New` again at each press.
+    /// (`settings_panel::passing`); `New` again at each press.
     pub(crate) login_said_at: Cell<Said>,
     /// The action whose shortcut is being recorded.
     pub(crate) recording: Option<Action>,
     /// What a row says of its shortcut after a press: why it cannot be
     /// one, or which action it was taken from. Set by `say_record`.
     pub(crate) record_said: Option<(Action, String)>,
-    /// Where that line is in its time (`settings::passing`); `New` again
+    /// Where that line is in its time (`settings_panel::passing`); `New` again
     /// at each saying.
     pub(crate) record_said_at: Cell<Said>,
     /// The shortcuts the system would not hold for Mado.
@@ -110,7 +110,7 @@ pub struct Mado {
 }
 
 /// What the Updates row says: the button's words, in its fixed width, and
-/// the note beside the row's name (`settings::line_noted`).
+/// the note beside the row's name (`settings_panel::line_noted`).
 #[derive(Default)]
 pub(crate) struct UpdateRow {
     pub checking: bool,
@@ -127,7 +127,7 @@ pub(crate) struct UpdateRow {
     /// ended, until the next.
     pub outcome: Option<Outcome>,
     /// Where the note beside "Updates" is in its time
-    /// (`settings::passing`); `New` again at each new answer.
+    /// (`settings_panel::passing`); `New` again at each new answer.
     pub said: Cell<Said>,
 }
 
@@ -140,7 +140,7 @@ pub(crate) enum Outcome {
     InstallFailed(String),
 }
 
-/// What went wrong, and where it is in its time (`settings::passing`).
+/// What went wrong, and where it is in its time (`settings_panel::passing`).
 pub(crate) struct Notice {
     pub words: SharedString,
     pub said: Cell<Said>,

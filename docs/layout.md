@@ -17,7 +17,7 @@ crates/mado-core/          everything without a window
 crates/mado-app/           the window
   src/main.rs                start-up, the hot keys' and the menu bar's channels, the menus, the probe's variables
   src/mado.rs                the app's one `Mado`: shortcuts, moves, the menu's lines, Ignore, Accessibility, login, updates, probe steps
-  src/settings.rs            the settings window: General, Actions (the shortcuts' hero and palette, the snap areas), About
+  src/settings.rs            the settings window: General, Shortcuts (the hero and the palette, the snap areas), About, on the crate settings-panel
   src/widgets.rs             the shared drawing: the studio's lights and clocks, choice_pill, key_caps, key_text, tip, page_in, Motion
   src/menu.rs                the list a field drops (the language, the apps to ignore), with the keyboard along it
   src/scroll.rs              the studio's router of the wheel, a gesture staying in the scroller it began in
@@ -30,6 +30,7 @@ crates/mado-app/           the window
   assets/ themes/ locales/   each action's picture and the pointer, the app icon, the menu bar image; the palette; the words
   macos/                     the Info.plist additions (LSUIElement, the languages)
 crates/icons/              the studio's icons, the same crate in every product
+crates/settings-panel/     what the settings are built from, the same crate in every product: the sizes, a group, a row, a list's field, the plan of the sections
 vendor/                    gpui, gpui-component and block, each with an UPSTREAM.md
 scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, film.R and languages.R (a probe's pictures checked), make-icon.sh and icon/, make-readme-gif.sh and readme/, icons/ (actions.R draws the actions' pictures from actions.tsv), dmg/, release-*.sh, licenses.R and licenses/ (the notices of all that is linked in)
 docs/                      attribution.md, design.md, placing.md, platform.md, probing.md, optimize.md, release.md

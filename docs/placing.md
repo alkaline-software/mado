@@ -56,7 +56,7 @@ Tile in Rows, Tile in Columns and Tile in a Grid place every window on one scree
 
 ## Snap areas
 
-`snap::at` takes the cursor's point and the screens, and gives the screen and the action, or none. The areas are fixed; Snap Areas, on the settings' Actions, has one switch, whether a drag snaps at all.
+`snap::at` takes the cursor's point and the screens, and gives the screen and the action, or none. The areas are fixed; Snap Areas, on the settings' Shortcuts, has one switch, whether a drag snaps at all.
 
 - **The areas** are Rectangle's: an edge 5 points deep, a corner 25 points square, and the 145 points of a side next to a corner that end's half. The point is tested against each screen's whole frame, its far edges included, in the order the screens come.
 - **What each area does** is fixed: the top edge maximizes; a side gives its half, and near a corner the top or the bottom half; a corner its quarter. The bottom edge is no area. Each was a choice once (the top Maximize or Halves, the bottom too, the sides with or without their ends), and a list a row read as clutter; what an older version wrote for them is left alone.

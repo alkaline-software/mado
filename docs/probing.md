@@ -20,14 +20,14 @@ MADO_HOME=<scratch>/home MADO_SETTINGS=shortcuts MADO_SHOT=<file.png> ./target/d
 | `MADO_HOME` | the copy's own settings and state; it also makes the copy a probe's: it holds no shortcut, has no menu bar item and ends no other Mado |
 | `MADO_APPEARANCE` | `light` or `dark`, for this launch only; never written back |
 | `MADO_LANG` | a language's code (`de`, `zh-Hans`), over the system's |
-| `MADO_SETTINGS` | open the settings on that section (`general`, `shortcuts`, `about`; `snap` is `shortcuts`, Actions, where the snap areas are) |
+| `MADO_SETTINGS` | open the settings on that section (`general`, `shortcuts`, `about`; `snap` is `shortcuts`, where the snap areas are) |
 | `MADO_ONLY` | the one app whose windows this copy may move, by bundle id; with no `MADO_SETTINGS` and no `MADO_SHOT`, no window of Mado's opens and the copy quits after its steps |
 | `MADO_GO` | steps, `;` between, 400 ms apart where no `wait=<ms>` follows one (below) |
 | `MADO_SHOT` | a picture of the settings after the steps, then quit; `MADO_SHOT_FRAME=1` keeps the system's shadow and rim; `MADO_SHOT_WAIT=<ms>` takes it that long after the steps instead of 700 (7000 shows a note gone after its six seconds) |
 
 The steps of `MADO_GO`:
 
-- **The settings' states**: `pick:<action>` (chosen on Actions), `record`, `wrong` (why a press cannot be a shortcut), `ignore:<bundle id>`, `untrusted` and `asked` (Accessibility drawn as not given, and as after one Allow), `tiling` (macOS's own drawn as on), `trouble` (what went wrong said over the page), `loginrefused`, `updatefound`, `checking`, `uptodate`, `checkfailed`, `downloading`, `installing`, `installfailed` (nothing is fetched), `check` (a real check, fetched).
+- **The settings' states**: `tall:<points>` (the window that tall, 460 at the least), `pick:<action>` (chosen on Shortcuts), `record`, `wrong` (why a press cannot be a shortcut), `ignore:<bundle id>`, `untrusted` and `asked` (Accessibility drawn as not given, and as after one Allow), `tiling` (macOS's own drawn as on), `trouble` (what went wrong said over the page), `loginrefused`, `updatefound`, `checking`, `uptodate`, `checkfailed`, `downloading`, `installing`, `installfailed` (nothing is fetched), `check` (a real check, fetched).
 - **The pointer and the keys**, as events of the window's own: `move:<x>,<y>`, `down:`, `up:`, `click:`, `wheel:<x>,<y>,<dy>`, `key:<key>` (`key:down`, `key:escape`). `fresh` draws the window anew: a picture after it that differs from the one before shows a change that asked for no draw.
 - **Moves**: `run:<action>`, on the window of `MADO_ONLY`'s app, else on the settings; `carry:<x>,<y>` puts that window somewhere; `drag:down,<x>,<y>`, `drag:to,…`, `drag:up,…`, `drag:lost,…` (let go with nobody told) and `drag:esc,…` are a hand on it; `print` says where it is and whether a footprint shows.
 - **Pictures there and then**: `shot=<path>` of the settings, `footprint=<path>` of the footprint, which `footprint`, `refuse` (the sign that a window was not moved) and `footprintgone` show and put away over the settings.

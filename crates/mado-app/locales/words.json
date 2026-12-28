@@ -1,22 +1,4 @@
 {
-  "A click opens the settings; a right click, the menu.": {
-    "zh-Hans": "单击打开设置，右键点按显示菜单。",
-    "zh-Hant": "按一下打開設定，按右鍵顯示選單。",
-    "ja": "クリックで設定、右クリックでメニューを表示します。",
-    "ko": "클릭하면 설정이, 오른쪽 클릭하면 메뉴가 열립니다.",
-    "fr": "Un clic ouvre les réglages ; un clic droit, le menu.",
-    "de": "Ein Klick öffnet die Einstellungen, ein Rechtsklick das Menü.",
-    "es": "Un clic abre los ajustes; un clic derecho, el menú."
-  },
-  "A click shows the menu; a right click, the settings.": {
-    "zh-Hans": "单击显示菜单，右键点按打开设置。",
-    "zh-Hant": "按一下顯示選單，按右鍵打開設定。",
-    "ja": "クリックでメニュー、右クリックで設定を表示します。",
-    "ko": "클릭하면 메뉴가, 오른쪽 클릭하면 설정이 열립니다.",
-    "fr": "Un clic affiche le menu ; un clic droit, les réglages.",
-    "de": "Ein Klick zeigt das Menü, ein Rechtsklick die Einstellungen.",
-    "es": "Un clic muestra el menú; un clic derecho, los ajustes."
-  },
   "A quarter of the screen": {
     "zh-Hans": "四分之一屏幕",
     "zh-Hant": "四分之一螢幕",
@@ -52,15 +34,6 @@
     "fr": "Accessibilité",
     "de": "Bedienungshilfen",
     "es": "Accesibilidad"
-  },
-  "Actions": {
-    "zh-Hans": "操作",
-    "zh-Hant": "操作",
-    "ja": "操作",
-    "ko": "동작",
-    "fr": "Actions",
-    "de": "Aktionen",
-    "es": "Acciones"
   },
   "Allow": {
     "zh-Hans": "允许",
@@ -263,7 +236,7 @@
   "Halves; near a corner, the top or bottom half": {
     "zh-Hans": "半屏；近角落时为上或下半屏",
     "zh-Hant": "半屏；近角落時為上或下半屏",
-    "ja": "半分。角の近くでは上半分か下半分",
+    "ja": "半分。角の近くは上下の半分",
     "ko": "절반, 모서리 근처에서는 위쪽 또는 아래쪽 절반",
     "fr": "Moitiés ; près d’un coin, la moitié haute ou basse",
     "de": "Hälften; nahe einer Ecke die obere oder untere Hälfte",
@@ -445,8 +418,8 @@
     "zh-Hant": "登入時打開",
     "ja": "ログイン時に開く",
     "ko": "로그인 시 열기",
-    "fr": "Ouvrir à la connexion",
-    "de": "Beim Anmelden öffnen",
+    "fr": "Ouvrir à l’ouverture de session",
+    "de": "Bei der Anmeldung öffnen",
     "es": "Abrir al iniciar sesión"
   },
   "Open System Settings": {
@@ -554,7 +527,7 @@
     "ja": "ショートカット",
     "ko": "단축키",
     "fr": "Raccourcis",
-    "de": "Kurzbefehle",
+    "de": "Tastaturkurzbefehle",
     "es": "Atajos"
   },
   "Show All": {
@@ -612,8 +585,8 @@
     "es": "Aún activado"
   },
   "Swap clicks": {
-    "zh-Hans": "互换左右键",
-    "zh-Hant": "互換左右鍵",
+    "zh-Hans": "交换左右键",
+    "zh-Hant": "交換左右鍵",
     "ja": "クリックを入れ替える",
     "ko": "클릭 바꾸기",
     "fr": "Inverser les clics",
@@ -704,8 +677,8 @@
   "To avoid conflicts, turn off macOS tiling.": {
     "zh-Hans": "为了避免冲突，建议关闭系统内置的平铺功能。",
     "zh-Hant": "為了避免衝突，建議關閉系統內建的並排功能。",
-    "ja": "競合を避けるため、タイル表示はオフにしてください。",
-    "ko": "충돌을 피하려면 macOS 기본 타일 배치를 끄는 것이 좋습니다.",
+    "ja": "競合を防ぐため、オフにしてください。",
+    "ko": "충돌을 피하려면 꺼 두는 것이 좋습니다.",
     "fr": "Pour éviter les conflits, désactivez la mosaïque intégrée de macOS.",
     "de": "Um Konflikte zu vermeiden, schalten Sie das Kacheln von macOS aus.",
     "es": "Para evitar conflictos, desactiva el mosaico integrado de macOS."
@@ -827,15 +800,6 @@
     "de": "Wird gesucht…",
     "es": "Buscando…"
   },
-  "When hidden, open Mado again to see the settings.": {
-    "zh-Hans": "隐藏后，再次打开 Mado 即可看到设置。",
-    "zh-Hant": "隱藏後，再次打開 Mado 即可看到設定。",
-    "ja": "非表示のときは、Mado をもう一度開くと設定が表示されます。",
-    "ko": "숨겨져 있을 때는 Mado를 다시 열면 설정이 표시됩니다.",
-    "fr": "Masqué, rouvrez Mado pour voir les réglages.",
-    "de": "Ausgeblendet: Mado erneut öffnen, um die Einstellungen zu sehen.",
-    "es": "Si está oculto, vuelve a abrir Mado para ver los ajustes."
-  },
   "Edit": {
     "zh-Hans": "编辑",
     "zh-Hant": "編輯",
@@ -953,15 +917,6 @@
     "de": "Keine App auf diesem Computer öffnet {what}",
     "es": "Ninguna app de este ordenador abre {what}"
   },
-  "Apps": {
-    "zh-Hans": "应用",
-    "zh-Hant": "App",
-    "ja": "アプリ",
-    "ko": "앱",
-    "fr": "Apps",
-    "de": "Apps",
-    "es": "Apps"
-  },
   "None|apps": {
     "zh-Hans": "无",
     "zh-Hant": "無",
@@ -980,13 +935,58 @@
     "de": "Auf {version} aktualisieren …",
     "es": "Actualizar a {version}…"
   },
-  "Ignore": {
-    "zh-Hans": "忽略",
-    "zh-Hant": "忽略",
-    "ja": "無視",
-    "ko": "무시",
-    "fr": "Ignorer",
-    "de": "Ignorieren",
-    "es": "Ignorar"
+  "Theme": {
+    "zh-Hans": "主题",
+    "zh-Hant": "主題",
+    "ja": "テーマ",
+    "ko": "테마",
+    "fr": "Thème",
+    "de": "Design",
+    "es": "Tema"
+  },
+  "App": {
+    "zh-Hans": "应用",
+    "zh-Hant": "App",
+    "ja": "アプリ",
+    "ko": "앱",
+    "fr": "App",
+    "de": "App",
+    "es": "App"
+  },
+  "Permissions": {
+    "zh-Hans": "权限",
+    "zh-Hant": "權限",
+    "ja": "アクセス権",
+    "ko": "권한",
+    "fr": "Autorisations",
+    "de": "Berechtigungen",
+    "es": "Permisos"
+  },
+  "Ignored apps": {
+    "zh-Hans": "忽略的应用",
+    "zh-Hant": "忽略的 App",
+    "ja": "無視するアプリ",
+    "ko": "무시할 앱",
+    "fr": "Apps ignorées",
+    "de": "Ignorierte Apps",
+    "es": "Apps ignoradas"
+  },
+  "When hidden, open Mado again to come back here.": {
+    "zh-Hans": "隐藏后，再次打开 Mado 即可回到这里。",
+    "zh-Hant": "隱藏後，再次打開 Mado 即可回到這裡。",
+    "ja": "非表示のときは、Mado をもう一度開くとここに戻れます。",
+    "ko": "숨긴 뒤에는 Mado를 다시 열면 여기로 돌아옵니다.",
+    "fr": "Une fois masqué, rouvrez Mado pour revenir ici.",
+    "de": "Ausgeblendet: Mado erneut öffnen, um hierher zurückzukommen.",
+    "es": "Si está oculto, abre Mado de nuevo para volver aquí."
+  },
+  "Left click shows the menu, right click opens settings.": {
+    "zh-Hans": "左键显示菜单，右键打开设置。",
+    "zh-Hant": "左鍵顯示選單，右鍵打開設定。",
+    "ja": "左クリックでメニュー、右クリックで設定を開きます。",
+    "ko": "왼쪽 클릭은 메뉴, 오른쪽 클릭은 설정을 엽니다.",
+    "fr": "Clic gauche pour le menu, clic droit pour les réglages.",
+    "de": "Linksklick zeigt das Menü, Rechtsklick die Einstellungen.",
+    "es": "Clic izquierdo abre el menú; el derecho, los ajustes."
   }
 }
