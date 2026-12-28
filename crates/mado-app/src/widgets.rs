@@ -439,6 +439,7 @@ pub fn hover_layer(key: impl Into<SharedString>) -> AnyElement {
             window.insert_hitbox(bounds, HitboxBehavior::Normal)
         },
         move |_, hitbox, window, cx| {
+            window.note_light(&hitbox, lit(&key));
             let view = window.current_view();
             let turn = move |on: bool| {
                 LIGHTS.with(|l| {
@@ -475,6 +476,7 @@ pub fn hover_layer(key: impl Into<SharedString>) -> AnyElement {
 /// What lights under the pointer, laid on an element that is drawn by hand.
 pub trait Lights: Styled + ParentElement + Sized {
     /// A wash under the pointer.
+    #[allow(dead_code)] // the studio's, for what lights and is never on; Mado's own are on as well
     fn lights(self, key: impl Into<SharedString>, wash: Hsla) -> Self {
         let key = key.into();
         let by = lit(&key);
@@ -486,6 +488,14 @@ pub trait Lights: Styled + ParentElement + Sized {
     fn lights_or(self, key: impl Into<SharedString>, on: bool, wash: Hsla, held: Hsla) -> Self {
         let key = key.into();
         self.bg(ground(&key, on, wash, held)).child(hover_layer(key))
+    }
+
+    /// Its ink alone, from `rest` to `to`: a button on something that lights
+    /// already, or stands lit (a row, a tab, a tile, a field). A plate lit on a
+    /// lit plate read as a hover inside a hover.
+    fn inks(self, key: impl Into<SharedString>, rest: Hsla, to: Hsla) -> Self {
+        let key = key.into();
+        self.text_color(mix(rest, to, lit(&key))).child(hover_layer(key))
     }
 }
 

@@ -8,7 +8,7 @@
 4. **Shortcuts come back by themselves** after you leave the settings with one waiting for its keys.
 5. **Nothing left behind.** The outline of a drag goes even when the system never says the button was let go, and a window on its way is let arrive when Mado quits.
 6. **Restore finds a screen.** A window whose display was unplugged comes back on one that is there.
-7. **New icons**, the studio's own, and hovers that fade. Menus, pages and scroll bars fade where they stand. An update never puts your choices back.
+7. **New icons**, the studio's own, and hovers that fade. Menus, pages and scroll bars fade where they stand. A button on a lit row or field brightens, with no second highlight behind it. An update never puts your choices back.
 8. **Restore answers at once**, as does a shortcut in an app with no Move & Resize of its own.
 9. **Settings laid out anew.** Actions is Shortcuts now, every group has its name, and every list and button is as in Alkaline's other apps.
 

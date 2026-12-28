@@ -786,19 +786,18 @@ impl Mado {
                 .id(SharedString::from(format!("clear-{key}")))
                 .relative()
                 .size(px(18.))
-                .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .lights(format!("clear-{key}"), theme.foreground.opacity(0.08))
+                .inks(format!("clear-{key}"), theme.muted_foreground, theme.foreground)
                 .managed_tooltip(|window, cx| tip(t("Clear"), window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     this.stop_recording(cx);
                     this.set_shortcut(action, None, cx);
                 }))
-                .child(Icon::default().path("icons/close.svg").with_size(px(12.)).text_color(theme.muted_foreground))
+                .child(Icon::default().path("icons/close.svg").with_size(px(12.)))
         });
         let light = format!("shortcut-{key}");
         let ground = gpui_component::input::ground(&theme);
