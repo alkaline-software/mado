@@ -32,13 +32,75 @@ mod footprint;
 #[cfg(target_os = "macos")]
 mod snap;
 
+/// Whether a script's copy stays out of the person's way (`MADO_BEHIND`, with
+/// `MADO_GO`): its windows past the screen's edge, no icon in the Dock or the
+/// menu bar, and the keyboard left where it is. It is a `probe` whatever else
+/// it is told.
+pub fn behind() -> bool {
+    std::env::var_os("MADO_BEHIND").is_some() && std::env::var_os("MADO_GO").is_some()
+}
+
+/// Said once at launch, before any window: what a copy out of the person's
+/// way never does, whoever asks it to (`behind`). The system lets it come to
+/// the front in no way, and gpui's windows are not put on the screen, into
+/// the Dock or over the whole screen by gpui: one shows only once it is
+/// placed past the edge (`out_of_sight`).
+#[cfg(target_os = "macos")]
+pub fn stay_behind() {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::sel;
+    if !behind() {
+        return;
+    }
+    extern "C-unwind" fn nothing(_: &AnyObject, _: Sel, _: *mut AnyObject) {}
+    for class in [c"GPUIWindow", c"GPUIPanel"].into_iter().filter_map(AnyClass::get) {
+        for asked in [sel!(orderFront:), sel!(makeKeyAndOrderFront:), sel!(miniaturize:), sel!(zoom:), sel!(toggleFullScreen:)] {
+            // SAFETY: each takes the sender alone and answers nothing, as its
+            // type says ("v@:@"), and no window of the class is made yet.
+            unsafe { objc2::ffi::class_addMethod(std::ptr::from_ref(class).cast_mut(), asked, std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject), Imp>(nothing), c"v@:@".as_ptr()) };
+        }
+    }
+}
+
+/// A window of a copy out of the person's way on the screen, all of it but a
+/// strip a point wide past the edge of the screen farthest right: the system
+/// draws no window that is wholly out of sight.
+#[cfg(target_os = "macos")]
+pub fn out_of_sight(native: &objc2_app_kit::NSWindow) {
+    native.setIgnoresMouseEvents(true);
+    let Some(corner) = far_corner() else { return };
+    // Put on the screen, a window past its edge is brought back whole into
+    // it by the system: it is clear until it is put past the edge again, and
+    // never shows if it did not go.
+    native.setAlphaValue(0.);
+    native.setFrameTopLeftPoint(corner);
+    native.orderFrontRegardless();
+    native.setFrameTopLeftPoint(corner);
+    if native.frame().origin.x < corner.x {
+        eprintln!("mado: a window would not go out of sight, and is not shown");
+        return native.orderOut(None);
+    }
+    native.setAlphaValue(1.);
+}
+
+/// Where such a window has its top left: the foot of the farthest screen's
+/// right edge, a point in from both.
+#[cfg(target_os = "macos")]
+pub fn far_corner() -> Option<objc2_foundation::NSPoint> {
+    let screens = objc2_app_kit::NSScreen::screens(objc2::MainThreadMarker::new()?);
+    let far = screens.iter().map(|s| s.frame()).max_by(|a, b| (a.origin.x + a.size.width).total_cmp(&(b.origin.x + b.size.width)))?;
+    Some(objc2_foundation::NSPoint::new(far.origin.x + far.size.width - 1., far.origin.y + 1.))
+}
+#[cfg(not(target_os = "macos"))]
+pub fn stay_behind() {}
+
 /// Whether this copy is a script's, with a home of its own: it holds no
 /// shortcut, watches no drag, ends no other copy, writes nothing in the
 /// person's defaults, and moves no window but its own and those of the app
 /// `MADO_ONLY` names.
 pub fn probe() -> bool {
     static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *PROBE.get_or_init(|| std::env::var_os("MADO_HOME").is_some_and(|h| !h.is_empty()))
+    *PROBE.get_or_init(|| behind() || std::env::var_os("MADO_HOME").is_some_and(|h| !h.is_empty()))
 }
 
 /// A line in `~/Library/Logs/mado-dev.log`, in debug builds only: what a
@@ -329,9 +391,12 @@ pub fn trusted() -> bool {
 /// Mado is forgotten (`tccutil reset`): the system binds a grant to the
 /// app's signature, and an entry made for a copy signed otherwise (an
 /// earlier build) shows as on and counts for nothing. Nothing to forget
-/// is not an error.
+/// is not an error. A probe asks the person nothing.
 #[cfg(target_os = "macos")]
 pub fn ask_trust() {
+    if probe() {
+        return;
+    }
     if let Some(id) = objc2_foundation::NSBundle::mainBundle().bundleIdentifier() {
         let out = mado_core::process::command("/usr/bin/tccutil").args(["reset", "Accessibility", &id.to_string()]).output();
         log(format_args!("forget_trust {id}: {:?}", out.map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())));
@@ -675,13 +740,18 @@ pub fn stay_in_menu_bar() {
 
 /// In the Dock and the app switcher while the settings are open, as any
 /// app with a window is, so the window is found again once another app
-/// covers it; back to the menu bar alone when it closes.
+/// covers it; back to the menu bar alone when it closes. A copy out of the
+/// person's way is of a kind the system never brings to the front.
 #[cfg(target_os = "macos")]
 pub fn in_dock(on: bool) {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
     let Some(mtm) = MainThreadMarker::new() else { return };
-    let policy = if on { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
+    let policy = match on {
+        _ if behind() => NSApplicationActivationPolicy::Prohibited,
+        true => NSApplicationActivationPolicy::Regular,
+        false => NSApplicationActivationPolicy::Accessory,
+    };
     NSApplication::sharedApplication(mtm).setActivationPolicy(policy);
 }
 #[cfg(not(target_os = "macos"))]
@@ -738,6 +808,10 @@ pub fn launches_at_login() -> bool {
 
 #[cfg(target_os = "macos")]
 pub fn set_launch_at_login(on: bool) -> Result<(), String> {
+    if behind() {
+        eprintln!("mado: opens at login: {on}");
+        return Ok(());
+    }
     use objc2_service_management::SMAppService;
     let service = unsafe { SMAppService::mainAppService() };
     let done = unsafe { if on { service.registerAndReturnError() } else { service.unregisterAndReturnError() } };
@@ -763,8 +837,12 @@ pub fn has_font_family(_name: &str) -> Option<bool> {
 }
 
 /// Open a file or a link with the app the system gives it: whether one took
-/// it.
+/// it. A probe opens nothing, and says what it would.
 pub fn open(target: &str) -> bool {
+    if probe() {
+        eprintln!("mado: opens {target}");
+        return true;
+    }
     opener::open(target).is_ok()
 }
 
@@ -977,11 +1055,15 @@ pub fn shoot_window(_window: &gpui::Window, _path: &std::path::Path) -> Result<(
     Err("a picture of the window is only taken on macOS".into())
 }
 
-/// The window kept over every other app's, for a probe.
+/// The window kept over every other app's, for a probe, or out of the
+/// person's sight (`behind`).
 #[cfg(target_os = "macos")]
 pub fn keep_on_top(window: &gpui::Window) {
     if let Some(native) = ns_view(window).and_then(|v| v.window()) {
         native.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        if behind() {
+            out_of_sight(&native);
+        }
     }
 }
 #[cfg(not(target_os = "macos"))]

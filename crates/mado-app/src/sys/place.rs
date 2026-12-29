@@ -568,7 +568,9 @@ pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer:
 /// thread, where Accessibility answers the app's own process.
 pub fn own_window() -> Option<(u64, Rect)> {
     let app = Element::app(std::process::id() as i32)?;
-    let window = app.element("AXFocusedWindow").or_else(|_| app.element("AXMainWindow")).ok()?;
+    let window = app.element("AXFocusedWindow").or_else(|_| app.element("AXMainWindow")).ok();
+    // A copy out of the person's way has no window with the keyboard.
+    let window = window.or_else(|| super::behind().then(|| app.windows().into_iter().next()).flatten())?;
     Some((window.window_id(), frame_of(&window)?))
 }
 

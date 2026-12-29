@@ -4,7 +4,8 @@ How to look at a state of the window from a script, without the person's hands.
 
 ## Rules
 
-- Probe with a second copy, never the copy the person is using: `MADO_HOME` at a scratch folder. Such a copy leaves the Mac alone: it holds no shortcut, watches no drag, has no menu bar item, ends no other Mado, and moves no window but its own and those of the app `MADO_ONLY` names.
+- Probe with a second copy, never the copy the person is using: `MADO_HOME` at a scratch folder. Such a copy leaves the Mac alone: it holds no shortcut, watches no drag, has no menu bar item, ends no other Mado, and moves no window but its own and those of the app `MADO_ONLY` names. It opens no link and asks for no permission.
+- **While the person is at the Mac, `MADO_BEHIND=1`** with `MADO_GO` keeps a copy out of their way: its settings and the footprint past the right edge of the screen farthest right but for a strip a point wide, since a window wholly out of sight is not drawn; no icon in the Dock; the keyboard and the front left where they are. A window goes there clear, and shows once it is past the edge: ordered in, one that is past its screen's edge is brought back whole into it by the system. The copy is of the kind the system never brings to the front (`NSApplicationActivationPolicyProhibited`), and gpui's own calls that put a window on the screen, into the Dock or over the whole screen do nothing in it (`sys::stay_behind`), so a window shows only by way of `sys::out_of_sight`: a new kind of window goes through it, or is never seen. It is a probe whatever else is set. The footprint is drawn at the size it would have, and does not shake (`refuse`), which would bring it into sight. A move of Mado's own window (`run:` with no `MADO_ONLY`) finds none in front and does nothing.
 - An app to try moves on is a small one made for it, started and stopped by its process id. The terminal the probe runs from needs Accessibility, which the probe goes by.
 - Say what was checked and what was not. A synthetic click does not reach a click handler in a background window, so a picture of the state a click leads to does not show the click works.
 
@@ -23,6 +24,7 @@ MADO_HOME=<scratch>/home MADO_SETTINGS=shortcuts MADO_SHOT=<file.png> ./target/d
 | `MADO_SETTINGS` | open the settings on that section (`general`, `shortcuts`, `about`; `snap` is `shortcuts`, where the snap areas are) |
 | `MADO_ONLY` | the one app whose windows this copy may move, by bundle id; with no `MADO_SETTINGS` and no `MADO_SHOT`, no window of Mado's opens and the copy quits after its steps |
 | `MADO_GO` | steps, `;` between, 400 ms apart where no `wait=<ms>` follows one (below) |
+| `MADO_BEHIND` | with `MADO_GO`, the copy out of the person's way while they work (above) |
 | `MADO_SHOT` | a picture of the settings after the steps, then quit; `MADO_SHOT_FRAME=1` keeps the system's shadow and rim; `MADO_SHOT_WAIT=<ms>` takes it that long after the steps instead of 700 (7000 shows a note gone after its six seconds) |
 
 The steps of `MADO_GO`:

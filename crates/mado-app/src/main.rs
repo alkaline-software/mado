@@ -163,7 +163,11 @@ fn main() {
         // SAFETY: nothing else has been started that reads the environment.
         unsafe { std::env::set_var("GPUI_OWN_PASTEBOARD", "1") };
     }
-    let app = gpui_platform::application().with_assets(assets::Assets);
+    let mut app = gpui_platform::application().with_assets(assets::Assets);
+    if sys::behind() {
+        // Not in the Dock for a moment either, as gpui starts.
+        app = app.with_windowing(WindowingRequest::Headless);
+    }
     // Opened again from Finder or Spotlight while running: the settings,
     // which is the way back to them with the menu bar item hidden.
     app.on_reopen(|cx| {
@@ -178,6 +182,7 @@ fn main() {
         sys::hover_only_in_sight();
         sys::install_dock_icon();
         sys::stay_in_menu_bar();
+        sys::stay_behind();
         let cfg = mado_core::config::Config::load();
         i18n::set(&i18n::chosen(&cfg.app.language));
         fonts::install(cx);
@@ -211,8 +216,11 @@ fn main() {
         .detach();
         cx.background_executor().spawn(async { sys::put_back() }).detach();
         cx.on_action(|_: &Hide, cx| cx.hide());
-        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        // The other apps are not for a copy out of the person's way to touch.
+        if !sys::behind() {
+            cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+            cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        }
         cx.on_action(|_: &OpenSettings, cx| {
             let m = mado::get(cx);
             m.update(cx, |m, cx| m.open_settings(None, cx));

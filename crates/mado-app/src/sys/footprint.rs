@@ -41,8 +41,12 @@ const RADIUS: f64 = 12.;
 
 /// AppKit's frame for a rect in the Accessibility API's points, which go
 /// down from the top of the main screen where AppKit's go up from its
-/// bottom.
+/// bottom. For a copy out of the person's way it is past the screen's edge,
+/// at the size it would have.
 fn cocoa(r: &Rect, mtm: MainThreadMarker) -> NSRect {
+    if let Some(corner) = super::behind().then(super::far_corner).flatten() {
+        return NSRect::new(NSPoint::new(corner.x, corner.y - r.h), NSSize::new(r.w, r.h));
+    }
     let top = NSScreen::screens(mtm).firstObject().map_or(0., |s| s.frame().size.height);
     NSRect::new(NSPoint::new(r.x, top - r.y - r.h), NSSize::new(r.w, r.h))
 }
@@ -228,7 +232,8 @@ pub fn refuse(at: &Rect) {
     window.orderFrontRegardless();
     let coming = window.clone();
     animate(90, move || coming.animator().setAlphaValue(1.));
-    let still = objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+    // Nor past the screen's edge, where a shake would bring it into sight.
+    let still = super::behind() || objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
     fn step(window: Retained<NSWindow>, home: NSRect, turn: u64, i: usize, still: bool) {
         if TURN.with(|t| t.get()) != turn {
             return;
