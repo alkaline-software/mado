@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use mado_core::action::Action;
 use mado_core::shortcut::Shortcut;
-use mado_core::{config::Config, paths, update};
+use mado_core::{config::Config, config::Sweep, paths, update};
 
 /// Tests run on threads of one process and share its environment.
 static ENV: Mutex<()> = Mutex::new(());
@@ -88,9 +88,9 @@ fn a_shortcut_given_to_one_action_is_taken_from_the_other() {
     assert_eq!(back.shortcut(Action::LeftHalf), None, "none is kept as none, not the default");
     assert!(!back.shortcuts_are_defaults());
     let mut back = back;
-    back.reset_shortcuts();
+    back.sweep(Sweep::Defaults, None);
     assert!(back.shortcuts_are_defaults());
-    back.clear_shortcuts();
+    back.sweep(Sweep::Clear, None);
     assert!(back.shortcuts_are_none());
     assert!(back.shortcuts().is_empty());
     Config::edit(|c| *c = back.clone()).unwrap();
@@ -172,4 +172,25 @@ fn settle_uses_the_old_folder_when_the_move_fails() {
     std::fs::write(old.join("config.json"), "{}").unwrap();
     assert_eq!(paths::settle(&new, &[old.clone()]), old);
     assert!(old.join("config.json").exists());
+}
+
+#[test]
+fn clearing_every_shortcut_is_taken_back() {
+    let mut own = Config::default();
+    own.set_shortcut(Action::TileGrid, Shortcut::from_config("ctrl-alt-g"));
+    own.set_shortcut(Action::Center, None);
+    for by in [Sweep::Clear, Sweep::Defaults] {
+        let mut cfg = own.clone();
+        let swept = cfg.sweep(by, None);
+        assert_eq!((cfg.shortcuts_are_none(), cfg.shortcuts_are_defaults()), (by == Sweep::Clear, by == Sweep::Defaults));
+        cfg.take_back(&swept);
+        assert_eq!(cfg, own);
+    }
+    // One press after the other: the person's own set comes back, and never what the first press left.
+    let mut cfg = own.clone();
+    let first = cfg.sweep(Sweep::Clear, None);
+    let second = cfg.sweep(Sweep::Defaults, Some(first));
+    assert_eq!(second.by, Sweep::Defaults);
+    cfg.take_back(&second);
+    assert_eq!(cfg, own);
 }

@@ -137,6 +137,11 @@ impl Action {
         matches!(self, TileRows | TileColumns | TileGrid)
     }
 
+    /// Whether it goes on for as long as its key is held.
+    pub fn goes_on(self) -> bool {
+        matches!(self, Larger | Smaller)
+    }
+
     /// The shortcut a new install gives it, as the config writes it:
     /// Rectangle's recommended set, all under one hand on ⌃⌥. The arrows
     /// for the edges, U I J K for the corners as they lie on the keyboard.

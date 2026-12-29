@@ -24,14 +24,15 @@ MADO_HOME=<scratch>/home MADO_SETTINGS=shortcuts MADO_SHOT=<file.png> ./target/d
 | `MADO_SETTINGS` | open the settings on that section (`general`, `shortcuts`, `about`; `snap` is `shortcuts`, where the snap areas are) |
 | `MADO_ONLY` | the one app whose windows this copy may move, by bundle id; with no `MADO_SETTINGS` and no `MADO_SHOT`, no window of Mado's opens and the copy quits after its steps |
 | `MADO_GO` | steps, `;` between, 400 ms apart where no `wait=<ms>` follows one (below) |
+| `MADO_WINDOW_MANAGER` | a defaults domain read in place of the window manager's, so macOS's tiling is turned on and off (`defaults write <domain> EnableTilingByEdgeDrag -bool YES`, and `EnableTopTilingByEdgeDrag`) without the person's being touched |
 | `MADO_BEHIND` | with `MADO_GO`, the copy out of the person's way while they work (above) |
 | `MADO_SHOT` | a picture of the settings after the steps, then quit; `MADO_SHOT_FRAME=1` keeps the system's shadow and rim; `MADO_SHOT_WAIT=<ms>` takes it that long after the steps instead of 700 (7000 shows a note gone after its six seconds) |
 
 The steps of `MADO_GO`:
 
-- **The settings' states**: `tall:<points>` (the window that tall, 460 at the least), `size:<w>,<h>` (that wide and that tall, as a hand on its edge makes it: with a list open, the list is seen to go where its field goes), `pick:<action>` (chosen on Shortcuts), `record`, `wrong` (why a press cannot be a shortcut), `ignore:<bundle id>`, `untrusted` and `asked` (Accessibility drawn as not given, and as after one Allow), `tiling` (macOS's own drawn as on), `trouble` (what went wrong said over the page), `loginrefused`, `updatefound`, `checking`, `uptodate`, `checkfailed`, `downloading`, `installing`, `installfailed` (nothing is fetched), `check` (a real check, fetched).
+- **The settings' states**: `tall:<points>` (the window that tall, 460 at the least), `size:<w>,<h>` (that wide and that tall, as a hand on its edge makes it: with a list open, the list is seen to go where its field goes), `pick:<action>` (chosen on Shortcuts), `record`, `wrong` (why a press cannot be a shortcut), `ignore:<bundle id>`, `untrusted` and `asked` (Accessibility drawn as not given, and as after one Allow), `tiling` and `tilingoff` (macOS's own drawn as on or off), `clearall`, `defaults` and `undo` (the pills on Shortcuts), `section:<key>`, `close` and `open` (the settings, as the menu bar's item opens them), `trouble` (what went wrong said over the page), `loginrefused`, `updatefound`, `checking`, `uptodate`, `checkfailed`, `downloading`, `installing`, `installfailed` (nothing is fetched), `check` (a real check, fetched).
 - **The pointer and the keys**, as events of the window's own: `move:<x>,<y>`, `down:`, `up:`, `click:`, `wheel:<x>,<y>,<dy>`, `key:<key>` (`key:down`, `key:escape`). `fresh` draws the window anew: a picture after it that differs from the one before shows a change that asked for no draw.
-- **Moves**: `run:<action>`, on the window of `MADO_ONLY`'s app, else on the settings; `carry:<x>,<y>` puts that window somewhere; `drag:down,<x>,<y>`, `drag:to,…`, `drag:up,…`, `drag:lost,…` (let go with nobody told) and `drag:esc,…` are a hand on it; `print` says where it is and whether a footprint shows.
+- **Moves**: `run:<action>`, on the window of `MADO_ONLY`'s app, else on the settings; `hold:<action>,<ms>`, its key held that long (Larger, Smaller); `carry:<x>,<y>` puts that window somewhere; `drag:down,<x>,<y>`, `drag:to,…`, `drag:up,…`, `drag:lost,…` (let go with nobody told) and `drag:esc,…` are a hand on it; `print` says where it is and whether a footprint shows.
 - **Pictures there and then**: `shot=<path>` of the settings, `footprint=<path>` of the footprint, which `footprint`, `refuse` (the sign that a window was not moved) and `footprintgone` show and put away over the settings.
 
 A process may take a picture of its own windows without Screen Recording access, which a terminal running a probe usually lacks.
@@ -76,6 +77,8 @@ MADO_HOME=<scratch>/home MADO_ONLY=<bundle id> MADO_GO="run:left-half;wait=900;p
 ```
 
 Each move is in the copy's own log, `<home>/dev.log`: the action, the window, its frame before and after, and the frame asked for. This goes through Accessibility, the layout and the memory as a shortcut does. A drag: `drag:down,300,735;wait=80;carry:100,700;drag:to,200,730;wait=80;carry:0,700;drag:to,0,500;wait=350;print;drag:up,0,500;wait=900;print` on a window at 160,720. The hot keys, the drags as the system reports them and the menu bar item's menu need the dev bundle with Accessibility given (`scripts/dev-app.sh`) and a person's hands. Say which was checked.
+
+A test app's windows need not be seen: at an opacity of 0.004, clear, letting the pointer through and never key, they are moved, tiled and restored as any others while the person works.
 
 The settings window is at least 860 wide, so a half on a narrow screen shows the app refusing its size and `settle` keeping it at the screen's edge.
 

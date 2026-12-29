@@ -79,7 +79,41 @@ pub struct Config {
     pub shortcuts: BTreeMap<String, String>,
 }
 
+/// One press that changes every shortcut at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sweep {
+    /// Clear All.
+    Clear,
+    /// Restore Defaults.
+    Defaults,
+}
+
+/// Such a press, for as long as it can be taken back: which it was, and the
+/// shortcuts from before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swept {
+    pub by: Sweep,
+    was: BTreeMap<String, String>,
+}
+
 impl Config {
+    /// Every shortcut changed at once. `last` is the press before, while it
+    /// can still be taken back: then what it left was no set of the person's,
+    /// and the one to go back to is the one from before both.
+    pub fn sweep(&mut self, by: Sweep, last: Option<Swept>) -> Swept {
+        let was = last.map_or_else(|| self.shortcuts.clone(), |l| l.was);
+        match by {
+            Sweep::Clear => self.clear_shortcuts(),
+            Sweep::Defaults => self.shortcuts.clear(),
+        }
+        Swept { by, was }
+    }
+
+    /// The shortcuts from before it.
+    pub fn take_back(&mut self, swept: &Swept) {
+        self.shortcuts = swept.was.clone();
+    }
+
     /// The settings as the app runs with them: the file, then the
     /// environment's overrides (`MADO_APPEARANCE` for a probe).
     pub fn load() -> Config {
@@ -147,13 +181,8 @@ impl Config {
         taken
     }
 
-    /// Every action back to its default shortcut.
-    pub fn reset_shortcuts(&mut self) {
-        self.shortcuts.clear();
-    }
-
     /// Every action left with no shortcut.
-    pub fn clear_shortcuts(&mut self) {
+    fn clear_shortcuts(&mut self) {
         for a in Action::ALL {
             if a.default_text().is_empty() {
                 self.shortcuts.remove(a.key());

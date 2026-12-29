@@ -10,6 +10,7 @@
 //! every rule is tested without a Mac.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use crate::action::Action::{self, *};
 
@@ -299,7 +300,41 @@ const AGAINST: f64 = 5.;
 /// there, so a window against the left grows to the right. Smaller never
 /// goes under a quarter of the area each way.
 fn resize(window: &Rect, area: &Rect, grow: bool) -> Option<Rect> {
-    let o = if grow { SIZE_STEP } else { -SIZE_STEP };
+    resize_by(window, area, if grow { SIZE_STEP } else { -SIZE_STEP })
+}
+
+/// How far a size has gone, in points, `held` after its key was first taken
+/// for held: slowly at first, so a short hold is still a small change, and at
+/// full speed after a second, so half of a wide screen to most of it takes
+/// about two.
+fn gone(held: Duration) -> f64 {
+    const START: f64 = 240.;
+    const FULL: f64 = 900.;
+    let t = held.as_secs_f64();
+    let ramp = t.min(1.);
+    START * ramp + (FULL - START) * ramp * ramp / 2. + FULL * (t - ramp)
+}
+
+/// Where Larger or Smaller has a window whose key has been held for `held`,
+/// from where it stood as the hold began, and whether it can go no farther:
+/// the whole area, or a quarter of it either way. Told from the time and not
+/// from the frame before, so an app slow to draw takes larger steps and
+/// arrives no later.
+pub fn held(from: &Rect, area: &Rect, grow: bool, held: Duration) -> (Rect, bool) {
+    let room = if grow { (area.w - from.w).max(area.h - from.h) } else { (from.w - least(area.w)).min(from.h - least(area.h)) };
+    let by = gone(held).min(room.max(0.));
+    let to = if by < 1. { None } else { resize_by(from, area, if grow { by } else { -by }) };
+    (to.unwrap_or(*from), gone(held) >= room)
+}
+
+/// The least a side of a window is made by Smaller.
+fn least(side: f64) -> f64 {
+    (side * LEAST).floor().max(1.)
+}
+
+/// The size changed by `o` points each way.
+fn resize_by(window: &Rect, area: &Rect, o: f64) -> Option<Rect> {
+    let grow = o > 0.;
     let t = AGAINST;
     let (l, r) = ((window.x - area.x).abs() <= t, (window.right() - area.right()).abs() <= t);
     let (top, bot) = ((window.y - area.y).abs() <= t, (window.bottom() - area.bottom()).abs() <= t);
@@ -330,7 +365,7 @@ fn resize(window: &Rect, area: &Rect, grow: bool) -> Option<Rect> {
     }
     w = w.min(area.w);
     h = h.min(area.h);
-    if !grow && (w < (area.w * LEAST).floor().max(1.) || h < (area.h * LEAST).floor().max(1.)) {
+    if !grow && (w < least(area.w) || h < least(area.h)) {
         return None;
     }
     let out = Rect { x, y, w, h }.inside(area).round();
@@ -372,7 +407,16 @@ pub enum First {
 /// redraw. Right half to the whole screen has no such order: the left
 /// edge cannot leave before the window is wide, nor the window widen
 /// before the left edge leaves.
-pub fn first(from: &Rect, to: &Rect, bounds: &Rect) -> First {
+///
+/// One that gets shorter and goes down is sized first whatever that shows:
+/// moved first, its foot passes the area's, and there an app takes no lesser
+/// height. Bottom Right after Maximize stood 77 points too tall, and Smaller
+/// did nothing to a window at the screen's foot.
+pub fn first(from: &Rect, to: &Rect, on: &Screen) -> First {
+    if to.h < from.h && to.y + from.h > on.area.bottom() + 1. {
+        return First::Size;
+    }
+    let bounds = &on.frame;
     let both = {
         let x = from.x.max(to.x);
         let y = from.y.max(to.y);
@@ -439,6 +483,34 @@ struct Kept {
 pub struct Memory {
     windows: HashMap<u64, Kept>,
     tick: u64,
+    /// The windows of the last tiling, while it is the last move Mado made.
+    tiled: Vec<Tiled>,
+}
+
+/// One window of a tiling, for Restore to put it back with the others.
+#[derive(Debug, Clone, Copy)]
+struct Tiled {
+    id: u64,
+    /// Where it stood before, and what was remembered of it then.
+    was: Rect,
+    kept: Option<Kept>,
+    /// Where the tiling put it, and where it was asked to go: an app slow to
+    /// take a frame may still have been on its way when it was read back.
+    at: Rect,
+    asked: Rect,
+}
+
+impl Tiled {
+    fn stands(&self, now: &Rect) -> bool {
+        self.at.near(now) || self.asked.near(now)
+    }
+}
+
+/// One window on its way back from a tiling (`Memory::back`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Back {
+    pub id: u64,
+    pub plan: Plan,
 }
 
 /// How far, in points, the cursor goes from where a drag pressed before
@@ -464,15 +536,7 @@ impl Memory {
         let last = self.last(id, &window);
         let at = |frame: Rect| Some(Plan { frame, screen: here, action, crossed: false });
         match action {
-            Restore => {
-                let k = self.windows.get(&id)?;
-                let to = screen_of(&k.before, screens).unwrap_or(here);
-                // The display it was on may be gone: brought onto the
-                // nearest, or the window went where nobody could reach it.
-                let gone = screens.iter().all(|s| k.before.overlap(&s.frame) <= 0.);
-                let frame = if gone { k.before.inside(&screens[to].area).round() } else { k.before };
-                (!frame.near(&window)).then_some(Plan { frame, screen: to, action: Restore, crossed: false })
-            }
+            Restore => Self::to_before(&self.windows.get(&id)?.before, screens).filter(|p| !p.frame.near(&window)),
             NextDisplay | PreviousDisplay => {
                 let to = adjacent(screens, here, action == NextDisplay)?;
                 let dest = screens[to].area;
@@ -501,6 +565,15 @@ impl Memory {
         }
     }
 
+    /// A window put back at `before`. The display it was on may be gone: it
+    /// is brought onto the nearest, or it went where nobody could reach it.
+    fn to_before(before: &Rect, screens: &[Screen]) -> Option<Plan> {
+        let to = screen_of(before, screens)?;
+        let gone = screens.iter().all(|s| before.overlap(&s.frame) <= 0.);
+        let frame = if gone { before.inside(&screens[to].area).round() } else { *before };
+        Some(Plan { frame, screen: to, action: Restore, crossed: false })
+    }
+
     /// An action that is a part of the area, on the screen `to`.
     fn place(action: Action, screens: &[Screen], to: usize, crossed: bool) -> Option<Plan> {
         let area = screens.get(to)?.area;
@@ -518,6 +591,8 @@ impl Memory {
     /// the place Restore goes back to (`restore` false): the drag noted it
     /// as it began (`dragged`).
     pub fn done(&mut self, id: u64, plan: &Plan, before: Rect, took: Rect, restore: bool) {
+        // Another move is the last one now.
+        self.tiled.clear();
         self.tick += 1;
         let tick = self.tick;
         let kept = self.windows.entry(id).or_insert(Kept { before, last: None, tick });
@@ -534,6 +609,63 @@ impl Memory {
             if let Some(oldest) = self.windows.iter().min_by_key(|(_, k)| k.tick).map(|(id, _)| *id) {
                 self.windows.remove(&oldest);
             }
+        }
+    }
+
+    /// Every window of a tiling, each moved by its plan from where it was to
+    /// where it is. They are one move, which Restore takes back whole
+    /// (`back`). Tiled another way while the first tiling stands, a window
+    /// goes back to where it was before the first: what stood between the two
+    /// was Mado's, and no place of the person's.
+    pub fn tiled(&mut self, moved: &[(u64, Plan, Rect, Rect)]) {
+        let last = std::mem::take(&mut self.tiled);
+        let stands = |id: u64, now: &Rect| last.iter().find(|t| t.id == id && t.stands(now)).copied();
+        let all = moved.iter().map(|(id, plan, before, took)| match stands(*id, before) {
+            Some(t) => Tiled { at: *took, asked: plan.frame, ..t },
+            None => Tiled { id: *id, was: *before, kept: self.windows.get(id).copied(), at: *took, asked: plan.frame },
+        });
+        let all: Vec<Tiled> = all.collect();
+        for (id, plan, before, took) in moved {
+            self.done(*id, plan, *before, *took, true);
+        }
+        self.tiled = all;
+    }
+
+    /// Whether the last move Mado made was a tiling.
+    pub fn is_tiled(&self) -> bool {
+        !self.tiled.is_empty()
+    }
+
+    /// What Restore does right after a tiling, with the window in front and
+    /// the windows there are now, each by its number and its frame: every
+    /// window back to where it stood. One found anywhere but where the tiling
+    /// left it was moved by hand since, and stays, as does one that is there
+    /// already. Empty when the last move was no tiling, or the window in front
+    /// was not in it and has a place of its own to go back to.
+    pub fn back(&self, front: Option<(u64, Rect)>, now: &[(u64, Rect)], screens: &[Screen]) -> Vec<Back> {
+        if front.is_some_and(|(id, at)| self.tiled.iter().all(|t| t.id != id) && self.plan(id, Restore, at, screens).is_some()) {
+            return Vec::new();
+        }
+        let back = |t: &Tiled| {
+            let (_, at) = now.iter().find(|(id, at)| *id == t.id && t.stands(at))?;
+            let plan = Self::to_before(&t.was, screens).filter(|p| !p.frame.near(at))?;
+            Some(Back { id: t.id, plan })
+        };
+        self.tiled.iter().filter_map(back).collect()
+    }
+
+    /// The windows of the tiling that went back: each is remembered as it was
+    /// before it, so one that was a half is Mado's half again. One moved by
+    /// hand since, or closed, is remembered as the tiling left it.
+    pub fn went_back(&mut self, ids: &[u64]) {
+        for t in std::mem::take(&mut self.tiled) {
+            if !ids.contains(&t.id) {
+                continue;
+            }
+            match t.kept {
+                Some(kept) => self.windows.insert(t.id, kept),
+                None => self.windows.remove(&t.id),
+            };
         }
     }
 
@@ -593,25 +725,26 @@ mod tests {
     /// The screen of the tests on the order of a frame's two calls: 2048
     /// by 1045 under a menu bar of 30.
     const WIDE: Rect = Rect::new(0., 30., 2048., 1045.);
+    const ON: Screen = Screen { frame: WIDE, area: WIDE };
 
     #[test]
     fn full_screen_to_the_right_half_is_moved_first_and_keeps_the_right_covered() {
         let full = WIDE;
         let right = Rect::new(1024., 30., 1024., 1045.);
-        assert_eq!(first(&full, &right, &WIDE), First::Position);
+        assert_eq!(first(&full, &right, &ON), First::Position);
     }
 
     #[test]
     fn a_window_grown_in_place_or_shrunk_in_place_is_moved_first() {
         let left = Rect::new(0., 30., 1024., 1045.);
-        assert_eq!(first(&left, &WIDE, &WIDE), First::Position);
-        assert_eq!(first(&WIDE, &left, &WIDE), First::Position);
+        assert_eq!(first(&left, &WIDE, &ON), First::Position);
+        assert_eq!(first(&WIDE, &left, &ON), First::Position);
     }
 
     #[test]
     fn the_right_half_to_the_whole_screen_has_no_order_without_a_gap_and_is_moved_first() {
         let right = Rect::new(1024., 30., 1024., 1045.);
-        assert_eq!(first(&right, &WIDE, &WIDE), First::Position);
+        assert_eq!(first(&right, &WIDE, &ON), First::Position);
     }
 
     #[test]
@@ -620,7 +753,19 @@ mod tests {
         // first, it widens to the screen's edge, still over its place, and
         // moved to the corner at that width it still covers it.
         let small = Rect::new(300., 200., 600., 400.);
-        assert_eq!(first(&small, &WIDE, &WIDE), First::Size);
+        assert_eq!(first(&small, &WIDE, &ON), First::Size);
+    }
+
+    /// The whole screen to a corner at its foot, and a window there made smaller, kept against the foot.
+    #[test]
+    fn one_that_gets_shorter_and_goes_down_is_sized_first() {
+        let on = Screen { frame: Rect::new(0., 0., 2048., 1152.), area: WIDE };
+        let corner = Rect::new(1024., 553., 1024., 522.);
+        assert_eq!(first(&WIDE, &corner, &on), First::Size);
+        assert_eq!(first(&corner, &Rect::new(1054., 583., 994., 492.), &on), First::Size);
+        // Going up, or with its foot in the area all the while, by what shows.
+        assert_eq!(first(&corner, &Rect::new(1024., 30., 1024., 522.), &on), First::Position);
+        assert_eq!(first(&WIDE, &Rect::new(1024., 30., 1024., 522.), &on), First::Position);
     }
 
     /// A 1440 by 900 screen with a 25-point menu bar, and one to its right.
@@ -772,6 +917,128 @@ mod tests {
         assert!(m.plan(1, Larger, full, &s).is_none(), "nowhere to grow");
         let least = Rect::new(500., 300., 380., 230.);
         assert!(m.plan(1, Smaller, least, &s).is_none(), "at the least already");
+    }
+
+    /// Held, a window grows without a jump, past nothing, and as far whether its app draws every step or a few.
+    #[test]
+    fn held_larger_and_smaller_go_on_to_the_end() {
+        let area = one()[0].area;
+        let at = |grow, ms| held(&W, &area, grow, Duration::from_millis(ms));
+        assert_eq!(at(true, 0), (W, false));
+        let mut last = W;
+        for ms in (16..=3000).step_by(16) {
+            let (now, _) = at(true, ms);
+            assert!(now.w >= last.w && now.h >= last.h && now.w - last.w <= 16., "{ms} ms: {last:?} to {now:?}");
+            assert!(now.x >= area.x && now.y >= area.y && now.right() <= area.right() && now.bottom() <= area.bottom());
+            last = now;
+        }
+        assert_eq!(at(true, 3000), (area, true));
+        // Smaller ends at a quarter of the area, at which a press does nothing.
+        let (least, end) = at(false, 3000);
+        assert!(end && least.h == (area.h * LEAST).floor(), "{least:?}");
+        assert!(Memory::default().plan(1, Smaller, least, &one()).is_none());
+        assert_eq!(held(&least, &area, false, Duration::from_secs(1)), (least, true));
+        // Against an edge it stays there.
+        let left = Rect::new(0., 25., 720., 875.);
+        let (now, _) = held(&left, &area, true, Duration::from_millis(500));
+        assert!(now.x == 0. && now.w > 850. && now.h == 875., "{now:?}");
+    }
+
+    /// Three windows tiled, the frames as the app hands them over.
+    fn tile_all(m: &mut Memory, action: Action, windows: &mut [(u64, Rect)]) {
+        let area = one()[0].area;
+        let frames = tile(action, &windows.iter().map(|w| w.1).collect::<Vec<_>>(), &area);
+        let moved: Vec<_> = windows.iter().zip(&frames).map(|(w, f)| (w.0, Plan { frame: *f, screen: 0, action, crossed: false }, w.1, *f)).collect();
+        m.tiled(&moved);
+        for (w, f) in windows.iter_mut().zip(frames) {
+            w.1 = f;
+        }
+    }
+
+    /// Restore, as the app carries it out: each window still where the tiling left it goes.
+    fn restore_all(m: &mut Memory, windows: &mut [(u64, Rect)]) {
+        let back = m.back(windows.first().copied(), windows, &one());
+        for b in &back {
+            windows.iter_mut().find(|w| w.0 == b.id).unwrap().1 = b.plan.frame;
+        }
+        m.went_back(&back.iter().map(|b| b.id).collect::<Vec<_>>());
+    }
+
+    const A: Rect = Rect::new(100., 100., 500., 300.);
+    const B: Rect = Rect::new(700., 60., 640., 480.);
+
+    #[test]
+    fn restore_after_a_tiling_puts_every_window_back_as_it_stood() {
+        let mut m = Memory::default();
+        // The third was Mado's left half.
+        let half = place(&mut m, LeftHalf, W, &one()).unwrap();
+        let stood = vec![(2, A), (3, B), (1, half)];
+        let mut w = stood.clone();
+        tile_all(&mut m, TileGrid, &mut w);
+        assert_ne!(w, stood);
+        restore_all(&mut m, &mut w);
+        assert_eq!(w, stood);
+        // The half is Mado's again, with the place it had to go back to.
+        assert_eq!(m.plan(1, Restore, half, &one()).unwrap().frame, W);
+        assert!(m.plan(2, Restore, A, &one()).is_none());
+        assert!(!m.is_tiled() && m.back(Some((2, A)), &w, &one()).is_empty(), "taken back once");
+    }
+
+    #[test]
+    fn tiled_again_restore_goes_back_to_before_the_first() {
+        let mut m = Memory::default();
+        let stood = vec![(1, A), (2, B), (3, W)];
+        let mut w = stood.clone();
+        tile_all(&mut m, TileRows, &mut w);
+        tile_all(&mut m, TileRows, &mut w);
+        tile_all(&mut m, TileColumns, &mut w);
+        restore_all(&mut m, &mut w);
+        assert_eq!(w, stood);
+    }
+
+    #[test]
+    fn a_window_closed_or_moved_by_hand_since_a_tiling_is_left() {
+        let mut m = Memory::default();
+        let mut w = vec![(1, A), (2, B), (3, W)];
+        tile_all(&mut m, TileColumns, &mut w);
+        let by_hand = Rect::new(300., 300., 500., 300.);
+        w[1].1 = by_hand;
+        w.pop();
+        restore_all(&mut m, &mut w);
+        assert_eq!(w, [(1, A), (2, by_hand)]);
+        // Tiled again with one moved by hand, it goes back to where the hand left it.
+        let mut w = vec![(1, A), (2, B)];
+        tile_all(&mut m, TileRows, &mut w);
+        w[1].1 = by_hand;
+        tile_all(&mut m, TileColumns, &mut w);
+        restore_all(&mut m, &mut w);
+        assert_eq!(w, [(1, A), (2, by_hand)]);
+    }
+
+    #[test]
+    fn restore_is_one_window_s_again_after_any_other_move() {
+        let mut m = Memory::default();
+        let mut w = vec![(1, A), (2, B)];
+        tile_all(&mut m, TileColumns, &mut w);
+        let larger = place(&mut m, Smaller, w[0].1, &one()).unwrap();
+        assert!(m.back(Some((1, larger)), &w, &one()).is_empty());
+        assert_eq!(m.plan(1, Restore, larger, &one()).unwrap().frame, A);
+    }
+
+    #[test]
+    fn a_window_of_its_own_in_front_is_restored_by_itself() {
+        let mut m = Memory::default();
+        let on_two = Rect::new(1500., 100., 600., 400.);
+        let there = m.plan(9, LeftHalf, on_two, &two()).unwrap();
+        m.done(9, &there, on_two, there.frame, true);
+        let mut w = vec![(1, A), (2, B)];
+        tile_all(&mut m, TileColumns, &mut w);
+        assert!(m.back(Some((9, there.frame)), &w, &two()).is_empty());
+        // One opened since has nowhere to go: the tiling goes back.
+        assert_eq!(m.back(Some((10, W)), &w, &two()).len(), 2);
+        assert_eq!(m.back(None, &w, &two()).len(), 2);
+        // On another desktop none of them is seen, and nothing goes.
+        assert!(m.back(None, &[], &two()).is_empty());
     }
 
     #[test]

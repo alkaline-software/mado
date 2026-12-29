@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use gpui::*;
 
 use mado_core::action::Action;
-use mado_core::config::Config;
+use mado_core::config::{Config, Sweep, Swept};
 use mado_core::layout::Memory;
 use mado_core::shortcut::{Shortcut, BACKSPACE, ESCAPE, FORWARD_DELETE, MODS};
 use mado_core::update;
@@ -26,9 +26,12 @@ use crate::i18n::{t, tf};
 use crate::menu::Menus;
 use crate::scroll::Scrollers;
 use settings_panel::Said;
-use crate::widgets::{Glide, Motion, SLIDE};
+use crate::widgets::{Glide, Motion, Swap, SLIDE};
 
 actions!(mado, [OpenSettings, Escape]);
+
+/// How long the pill that changed every shortcut offers to take it back.
+const UNDO_FOR: Duration = Duration::from_secs(8);
 
 /// The app's `Mado`, for what reaches no view: a hot key, the menu bar.
 pub struct Global_(pub Entity<Mado>);
@@ -91,6 +94,13 @@ pub struct Mado {
     /// Where that line is in its time (`settings_panel::passing`); `New` again
     /// at each saying.
     pub(crate) record_said_at: Cell<Said>,
+    /// Clear All or Restore Defaults just pressed, for as long as its pill
+    /// says Undo, and the wait for that to end.
+    pub(crate) swept: Option<(Swept, Task<()>)>,
+    /// The two pills' words, one going as the other comes.
+    pub(crate) sweep_words: [Swap<bool>; 2],
+    /// The action whose key is held, for its release.
+    held: Option<Action>,
     /// The shortcuts the system would not hold for Mado.
     pub(crate) refused: Vec<Action>,
     /// A copy run by a script with a home of its own: it holds no
@@ -149,7 +159,6 @@ pub(crate) struct Notice {
 impl Mado {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let probe = crate::sys::probe();
-        let ui = crate::ui_state::UiState::load();
         let cfg = Config::load();
         let memory: Arc<Mutex<Memory>> = Arc::default();
         let snap = Arc::new(crate::sys::SnapState { on: std::sync::atomic::AtomicBool::new(false), how: Mutex::new(cfg.snapping.clone()), memory: memory.clone() });
@@ -168,7 +177,7 @@ impl Mado {
             front: None,
             settings: None,
             ground: std::cell::Cell::new(None),
-            settings_section: crate::settings::section_named(ui.settings_section.as_deref().unwrap_or("general")),
+            settings_section: crate::settings::SECTIONS[0].0,
             picked: Action::LeftHalf,
             plate: (Action::LeftHalf, [0.; 4], Glide::rest(1., SLIDE)),
             settings_scroll: ScrollHandle::new(),
@@ -184,6 +193,9 @@ impl Mado {
             recording: None,
             record_said: None,
             record_said_at: Default::default(),
+            swept: None,
+            sweep_words: Default::default(),
+            held: None,
             refused: Vec::new(),
             probe,
             trust_drawn: false,
@@ -239,6 +251,8 @@ impl Mado {
         if self.probe {
             return;
         }
+        // One given back while its key is down is never heard let go.
+        self.let_go(None);
         let keys = if self.recording.is_some() || self.ignoring() { Vec::new() } else { self.cfg.shortcuts() };
         self.refused = crate::sys::set_hotkeys(&keys);
         if !self.refused.is_empty() {
@@ -246,8 +260,70 @@ impl Mado {
         }
     }
 
-    /// A shortcut was pressed: the window in front goes where it says, or
-    /// for a tiling, every window on its screen.
+    /// A shortcut was pressed. Larger and Smaller go on while its keys are
+    /// held (`go_on`), and any press ends what went on before it.
+    pub fn pressed(&mut self, action: Action, cx: &mut Context<Self>) {
+        let n = crate::sys::HOLD.turn();
+        self.held = Some(action);
+        self.run(action, cx);
+        if action.goes_on() {
+            self.go_on(action, self.cfg.shortcut(action), n, cx);
+        }
+    }
+
+    /// Its key was let go, or every one's.
+    pub fn let_go(&mut self, action: Option<Action>) {
+        if action.is_none() || self.held == action {
+            self.held = None;
+            crate::sys::HOLD.turn();
+        }
+    }
+
+    /// The press has made its one step. Held for as long as a key is before
+    /// it repeats, by the person's own setting, the window goes on from there,
+    /// smoothly, until the hold `n` is over.
+    fn go_on(&mut self, action: Action, keys: Option<Shortcut>, n: u64, cx: &mut Context<Self>) {
+        let Some(after) = crate::sys::repeat_after() else { return };
+        let memory = self.memory.clone();
+        let screens = crate::sys::screens();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(after).await;
+            if !crate::sys::still_held(keys, n) {
+                return;
+            }
+            let (own, there) = (memory.clone(), screens.clone());
+            let done = cx.background_executor().spawn_with_priority(Priority::High, async move { crate::sys::go_on(action, keys, n, &screens, &memory) }).await;
+            if done != Err(crate::sys::Refused::Ours) {
+                return;
+            }
+            // Mado's own window, here on the main thread and outside any
+            // update, once the press's own step has carried it.
+            cx.background_executor().timer(Duration::from_millis(crate::sys::TILE_MS + 100).saturating_sub(after)).await;
+            let Some((id, from)) = crate::sys::own_window() else { return };
+            let Some(screen) = mado_core::layout::screen_of(&from, &there) else { return };
+            let since = Instant::now();
+            let mut to = from;
+            while crate::sys::still_held(keys, n) {
+                let (next, end) = mado_core::layout::held(&from, &there[screen].area, action == Action::Larger, since.elapsed());
+                if next != to && crate::sys::own_put(id, &next) {
+                    to = next;
+                }
+                if end {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+            }
+            if let Some((_, took)) = crate::sys::own_window().filter(|(now, _)| *now == id && to != from) {
+                if let Ok(mut m) = own.try_lock() {
+                    m.done(id, &mado_core::layout::Plan { frame: to, screen, action, crossed: false }, from, took, true);
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The window in front goes where an action says, or for a tiling, every
+    /// window on its screen.
     pub fn run(&mut self, action: Action, cx: &mut Context<Self>) {
         let screens = crate::sys::screens();
         let memory = self.memory.clone();
@@ -278,6 +354,14 @@ impl Mado {
                     settling = moving.then_some(plan);
                     plan
                 });
+                if action == Action::Restore && done == Err(crate::sys::Refused::NothingToDo) {
+                    // With nowhere of its own to go back to, a tiling just
+                    // made goes back, as from any other window.
+                    let (memory, screens) = (own.clone(), crate::sys::screens());
+                    if cx.background_executor().spawn(async move { crate::sys::put_tiling_back(&screens, &memory) }).await.is_ok() {
+                        return;
+                    }
+                }
             }
             if let Some(plan) = settling {
                 // Carried over about a third of a second: noted where it
@@ -440,6 +524,8 @@ impl Mado {
     /// An action's shortcut set, or none. One that was another action's is
     /// taken from it, and the row says so.
     pub fn set_shortcut(&mut self, action: Action, shortcut: Option<Shortcut>, cx: &mut Context<Self>) {
+        // A shortcut of the person's own since: there is no going back past it.
+        self.swept = None;
         let taken = self.cfg.set_shortcut(action, shortcut);
         let shortcuts = self.cfg.shortcuts.clone();
         self.keep(move |c| c.shortcuts = shortcuts.clone(), cx);
@@ -448,26 +534,47 @@ impl Mado {
         self.sync();
     }
 
-    pub fn reset_shortcuts(&mut self, cx: &mut Context<Self>) {
-        self.keep(|c| c.reset_shortcuts(), cx);
+    /// Every shortcut cleared, or put back to its default. For `UNDO_FOR`
+    /// the pill pressed takes it back.
+    pub fn sweep_shortcuts(&mut self, by: Sweep, cx: &mut Context<Self>) {
+        let last = self.swept.take().map(|(last, _)| last);
+        let swept = self.cfg.sweep(by, last);
+        let over = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                this.swept = None;
+                cx.notify();
+            });
+        });
+        self.swept = Some((swept, over));
+        self.shortcuts_changed(cx);
+    }
+
+    /// And taken back.
+    pub fn unsweep_shortcuts(&mut self, cx: &mut Context<Self>) {
+        let Some((swept, _)) = self.swept.take() else { return };
+        self.cfg.take_back(&swept);
+        self.shortcuts_changed(cx);
+    }
+
+    /// Every shortcut changed at once: written, and handed to the system.
+    fn shortcuts_changed(&mut self, cx: &mut Context<Self>) {
+        let shortcuts = self.cfg.shortcuts.clone();
+        self.keep(move |c| c.shortcuts = shortcuts.clone(), cx);
         self.say_record(None);
         self.apply_shortcuts();
         self.sync();
         cx.notify();
     }
 
-    /// Every action left with no shortcut.
-    pub fn clear_shortcuts(&mut self, cx: &mut Context<Self>) {
-        self.keep(|c| c.clear_shortcuts(), cx);
-        self.say_record(None);
-        self.apply_shortcuts();
-        self.sync();
-        cx.notify();
+    /// Whether a drag to an edge is taken twice, by Mado and by macOS.
+    pub(crate) fn tiling_clashes(&self) -> bool {
+        self.system_tiling == Some(true) && self.cfg.snapping.on
     }
 
     /// Whether macOS's own tiling is on, read off the main thread: at
-    /// launch and each time the settings come back in front, the person
-    /// having maybe turned it off in Desktop & Dock meanwhile.
+    /// launch, as the system says it was turned (`sys::tiling_changes`), and
+    /// each time the settings come back in front.
     pub fn check_system_tiling(&self, cx: &mut Context<Self>) {
         if self.tiling_drawn {
             return;
@@ -686,8 +793,10 @@ impl Mado {
 
     // -- the settings window and the menu bar ---------------------------------------------
 
-    /// The settings shown, on `section` or where they were left.
+    /// The settings shown on `section`, or on their first; open already, with
+    /// none named, they stay as they are.
     pub fn open_settings(&mut self, section: Option<&'static str>, cx: &mut Context<Self>) {
+        let section = section.or_else(|| self.settings.is_none().then_some(crate::settings::SECTIONS[0].0));
         if let Some(s) = section {
             if self.settings_section != s {
                 self.settings_section = s;
@@ -861,10 +970,38 @@ impl Mado {
                     self.pick(a, cx);
                 }
             }
-            // macOS's own tiling drawn as on, whatever the system's is.
-            "tiling" => {
+            // Its key held for so many milliseconds, and let go.
+            _ if step.starts_with("hold:") => {
+                let (key, ms) = step[5..].split_once(',').unwrap_or((&step[5..], "1000"));
+                if let Some(action) = Action::from_key(key) {
+                    let n = crate::sys::HOLD.turn();
+                    self.held = Some(action);
+                    self.run(action, cx);
+                    self.go_on(action, None, n, cx);
+                    let ms = ms.parse().unwrap_or(1000);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(ms)).await;
+                        let _ = this.update(cx, |this, _| this.let_go(Some(action)));
+                    })
+                    .detach();
+                }
+            }
+            // Clear All and Restore Defaults, and the Undo either leaves.
+            "clearall" => self.sweep_shortcuts(Sweep::Clear, cx),
+            "defaults" => self.sweep_shortcuts(Sweep::Defaults, cx),
+            "undo" => self.unsweep_shortcuts(cx),
+            // The settings closed, and opened as the menu bar's item does.
+            "close" => {
+                if let Some(w) = self.settings {
+                    cx.defer(move |cx| drop(w.update(cx, |_, window, _| window.remove_window())));
+                }
+            }
+            "open" => self.open_settings(None, cx),
+            _ if step.starts_with("section:") => self.open_settings(Some(crate::settings::section_named(&step[8..])), cx),
+            // macOS's own tiling drawn as on or off, whatever the system's is.
+            "tiling" | "tilingoff" => {
                 self.tiling_drawn = true;
-                self.system_tiling = Some(true);
+                self.system_tiling = Some(step == "tiling");
             }
             // The footprint over the left half of the probe's own window, for a
             // picture of it over something known; put away, as at a drag's end;

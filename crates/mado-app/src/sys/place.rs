@@ -126,9 +126,9 @@ fn frame_of(window: &Element) -> Option<Rect> {
 /// back at a screen's edge.
 fn set_frame(window: &Element, r: &Rect, screens: &[Screen]) {
     let from = frame_of(window);
-    let bounds = from.and_then(|f| layout::screen_of(&f, screens)).or_else(|| layout::screen_of(r, screens)).and_then(|i| screens.get(i)).map(|s| s.frame);
-    let order = match (from, bounds) {
-        (Some(f), Some(b)) => layout::first(&f, r, &b),
+    let on = from.and_then(|f| layout::screen_of(&f, screens)).or_else(|| layout::screen_of(r, screens)).and_then(|i| screens.get(i));
+    let order = match (from, on) {
+        (Some(f), Some(on)) => layout::first(&f, r, on),
         _ => layout::First::Size,
     };
     match order {
@@ -415,23 +415,9 @@ fn front_window(app: &Element) -> Result<Element, i32> {
     app.windows().into_iter().find(|w| w.string("AXSubrole").as_deref() == Some("AXStandardWindow") && w.bool("AXMinimized") != Some(true)).ok_or(focused)
 }
 
-/// The window in front moved as `action` asks. `memory` is held for the
-/// whole move, so two presses in a row are carried out one after the
-/// other. Off the main thread (`own` false) a window of Mado's own is
-/// refused, to be moved on the main thread (`own` true), where the lock
-/// is only tried: the main thread never waits on it. What it did comes
-/// back: the plan, and whether the window is still being carried.
-pub fn front(action: Action, screens: &[Screen], memory: &Mutex<Memory>, own: bool) -> Result<(Plan, bool), Refused> {
-    let _move = Move::begin();
-    let mut memory = if own {
-        match memory.try_lock() {
-            Ok(m) => m,
-            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => return Err(Refused::Busy),
-        }
-    } else {
-        memory.lock().unwrap_or_else(|e| e.into_inner())
-    };
+/// The window in front, its app, its number and where it is, where it is one
+/// to move. `own` as for `front`.
+fn in_front(action: Action, own: bool) -> Result<(Element, Element, u64, Rect), Refused> {
     let app = front_app()?;
     let ours = app.pid() == Some(std::process::id() as i32);
     if ours != own {
@@ -449,8 +435,36 @@ pub fn front(action: Action, screens: &[Screen], memory: &Mutex<Memory>, own: bo
     if said.string(1).as_deref() == Some("AXSheet") {
         return Err(Refused::NoWindow);
     }
-    let before = said.frame(2, 3).ok_or(Refused::Unreadable)?;
+    let at = said.frame(2, 3).ok_or(Refused::Unreadable)?;
     let id = window.window_id();
+    Ok((app, window, id, at))
+}
+
+/// The window in front moved as `action` asks. `memory` is held for the
+/// whole move, so two presses in a row are carried out one after the
+/// other. Off the main thread (`own` false) a window of Mado's own is
+/// refused, to be moved on the main thread (`own` true), where the lock
+/// is only tried: the main thread never waits on it. What it did comes
+/// back: the plan, and whether the window is still being carried.
+pub fn front(action: Action, screens: &[Screen], memory: &Mutex<Memory>, own: bool) -> Result<(Plan, bool), Refused> {
+    let _move = Move::begin();
+    let mut memory = if own {
+        match memory.try_lock() {
+            Ok(m) => m,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(Refused::Busy),
+        }
+    } else {
+        memory.lock().unwrap_or_else(|e| e.into_inner())
+    };
+    let found = in_front(action, own);
+    if action == Action::Restore && memory.is_tiled() && !matches!(found, Err(Refused::Ours | Refused::NotTrusted)) {
+        // Right after a tiling, all of it is taken back.
+        if let Some(plan) = untile(&mut memory, found.as_ref().ok().map(|(_, _, id, at)| (*id, *at)), screens) {
+            return Ok((plan, false));
+        }
+    }
+    let (app, window, id, before) = found?;
     let plan = memory.plan(id, action, before, screens).ok_or(Refused::NothingToDo)?;
     // A half, the whole screen, the middle or Restore: by the app's own
     // command, which moves the
@@ -501,8 +515,8 @@ pub fn carry_front(x: f64, y: f64) {
 /// one under the pointer. The windows are those the window server shows
 /// in the Space in front, each an app's standard window, not minimized
 /// and not full screen; Mado's own are left where they are, since they
-/// move on the main thread alone. Each is noted as a move, so Restore
-/// puts it back. How many were placed comes back.
+/// move on the main thread alone. All of them are noted as one move, so
+/// Restore puts every one back. How many were placed comes back.
 pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer: (f64, f64)) -> Result<usize, Refused> {
     let _move = Move::begin();
     let mut memory = memory.lock().unwrap_or_else(|e| e.into_inner());
@@ -517,51 +531,161 @@ pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer:
     };
     let here = front.and_then(|f| layout::screen_of(&f, screens)).or_else(|| screens.iter().position(|s| s.frame.holds(pointer.0, pointer.1))).unwrap_or(0);
     let area = screens.get(here).ok_or(Refused::NoWindow)?.area;
-    let shown = super::ax::windows_on_screen();
+    let mut found = shown();
+    found.retain(|w| layout::screen_of(&w.at, screens) == Some(here));
+    if found.is_empty() {
+        return Err(Refused::NothingToDo);
+    }
+    let before: Vec<Rect> = found.iter().map(|w| w.at).collect();
+    let frames = layout::tile(action, &before, &area);
+    let plans: Vec<(&Shown, Plan)> = found.iter().zip(frames).map(|(w, frame)| (w, Plan { frame, screen: here, action, crossed: false })).collect();
+    memory.tiled(&apply_all(&plans, screens));
+    super::log(format_args!("{}: {} windows on screen {here}", action.key(), found.len()));
+    Ok(found.len())
+}
+
+/// A window a tiling may move, and where it is.
+struct Shown {
+    app: Element,
+    window: Element,
+    id: u64,
+    at: Rect,
+}
+
+/// The windows the window server shows in the Space in front, each an app's
+/// standard window, not minimized and not full screen; Mado's own apart, and
+/// for a probe, those of its one app.
+fn shown() -> Vec<Shown> {
+    let own = std::process::id() as i32;
+    let on_screen = super::ax::windows_on_screen();
     let mut pids: Vec<i32> = Vec::new();
-    for (pid, _) in &shown {
+    for (pid, _) in &on_screen {
         if *pid != own && !pids.contains(pid) && apps::may_move(*pid) {
             pids.push(*pid);
         }
     }
-    let mut found: Vec<(Element, Element, u64, Rect)> = Vec::new();
+    let mut found = Vec::new();
     for pid in pids {
         let Some(app) = Element::app(pid) else { continue };
-        for w in app.windows() {
-            let said = w.values(["AXSubrole", "AXMinimized", "AXFullScreen", "AXPosition", "AXSize"]);
+        for window in app.windows() {
+            let said = window.values(["AXSubrole", "AXMinimized", "AXFullScreen", "AXPosition", "AXSize"]);
             if said.string(0).as_deref() != Some("AXStandardWindow") || said.bool(1) == Some(true) || said.bool(2) == Some(true) {
                 continue;
             }
-            let id = w.window_id();
-            if !shown.contains(&(pid, id)) {
+            let id = window.window_id();
+            if !on_screen.contains(&(pid, id)) {
                 continue;
             }
-            let Some(frame) = said.frame(3, 4) else { continue };
-            if layout::screen_of(&frame, screens) == Some(here) {
-                found.push((app.clone(), w, id, frame));
-            }
+            let Some(at) = said.frame(3, 4) else { continue };
+            found.push(Shown { app: app.clone(), window, id, at });
         }
     }
-    if found.is_empty() {
-        return Err(Refused::NothingToDo);
-    }
-    let before: Vec<Rect> = found.iter().map(|f| f.3).collect();
-    let frames = layout::tile(action, &before, &area);
-    // Each app out of its enhanced mode while its windows move (`apply`).
+    found
+}
+
+/// Several windows put at their plans' frames, each app out of its enhanced
+/// mode the while (`apply`): each one's number, its plan, where it was and
+/// where it is.
+fn apply_all(plans: &[(&Shown, Plan)], screens: &[Screen]) -> Vec<(u64, Plan, Rect, Rect)> {
     let mut out: Vec<Plain> = Vec::new();
-    for (app, ..) in &found {
-        if !out.iter().any(|p| p.0.pid() == app.pid()) {
-            out.extend(Plain::hold(app));
+    for (w, _) in plans {
+        if !out.iter().any(|p| p.0.pid() == w.app.pid()) {
+            out.extend(Plain::hold(&w.app));
         }
     }
-    for ((app, w, id, was), frame) in found.iter().zip(frames) {
-        let plan = Plan { frame, screen: here, action, crossed: false };
-        let took = apply(Some(app), w, &plan, screens);
-        memory.done(*id, &plan, *was, took, true);
+    plans.iter().map(|(w, plan)| (w.id, *plan, w.at, apply(Some(&w.app), &w.window, plan, screens))).collect()
+}
+
+/// The last tiling taken back, every window to where it stood before it
+/// (`Memory::back`): a plan of one of them, or none where there was none to
+/// move, for Restore to go on with the window in front.
+fn untile(memory: &mut Memory, front: Option<(u64, Rect)>, screens: &[Screen]) -> Option<Plan> {
+    let found = shown();
+    let now: Vec<(u64, Rect)> = found.iter().map(|w| (w.id, w.at)).collect();
+    let back = memory.back(front, &now, screens);
+    let plans: Vec<(&Shown, Plan)> = back.iter().filter_map(|b| Some((found.iter().find(|w| w.id == b.id)?, b.plan))).collect();
+    let (_, first) = plans.first()?;
+    let went = apply_all(&plans, screens);
+    memory.went_back(&went.iter().map(|w| w.0).collect::<Vec<_>>());
+    super::log(format_args!("restore: a tiling taken back, {} windows", went.len()));
+    Some(*first)
+}
+
+/// `untile` by itself, with Mado's own window in front.
+pub fn put_tiling_back(screens: &[Screen], memory: &Mutex<Memory>) -> Result<(), Refused> {
+    let _move = Move::begin();
+    let mut memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+    untile(&mut memory, None, screens).map(|_| ()).ok_or(Refused::NothingToDo)
+}
+
+/// The window in front made larger or smaller while the hold `n` of `keys`
+/// lasts (`layout::held`): from where it stands, by the time gone, a step a
+/// frame or as fast as its app takes them. Let go, it stays at the last step.
+/// The whole of the hold is one move, which Restore goes back over as it does
+/// one press. The memory is held throughout, so another shortcut, which ends
+/// the hold (`HOLD`), is carried out after it.
+pub fn go_on(action: Action, keys: Option<mado_core::shortcut::Shortcut>, n: u64, screens: &[Screen], memory: &Mutex<Memory>) -> Result<(), Refused> {
+    let _move = Move::begin();
+    let mut memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+    if !super::still_held(keys, n) {
+        return Ok(());
     }
-    drop(out);
-    super::log(format_args!("{}: {} windows on screen {here}", action.key(), found.len()));
-    Ok(found.len())
+    let (app, window, id, from) = in_front(action, false)?;
+    let screen = layout::screen_of(&from, screens).ok_or(Refused::NoWindow)?;
+    let area = screens[screen].area;
+    let _plain = Plain::hold(&app);
+    let since = std::time::Instant::now();
+    let (mut to, mut steps) = (from, 0);
+    while super::still_held(keys, n) {
+        let (next, end) = layout::held(&from, &area, action == Action::Larger, since.elapsed());
+        if next != to {
+            // Never past the area's foot between the two calls (`layout::first`).
+            if action == Action::Larger {
+                window.set_position(next.x, next.y);
+                window.set_size(next.w, next.h);
+            } else {
+                window.set_size(next.w, next.h);
+                window.set_position(next.x, next.y);
+            }
+            (to, steps) = (next, steps + 1);
+        }
+        if end {
+            break;
+        }
+        // To the next sixtieth of a second, by the clock the hold is told by.
+        let frame = 1. / 60.;
+        std::thread::sleep(Duration::from_secs_f64(frame - since.elapsed().as_secs_f64() % frame));
+    }
+    if steps == 0 {
+        return Ok(());
+    }
+    let plan = Plan { frame: to, screen, action, crossed: false };
+    let took = apply(Some(&app), &window, &plan, screens);
+    memory.done(id, &plan, from, took, true);
+    super::log(format_args!("{} held {:?}: {from:?} -> {took:?} in {steps} steps", action.key(), since.elapsed()));
+    Ok(())
+}
+
+/// Whether a shortcut's keys are down still, by the system's word, beside the
+/// release it tells of (`hotkeys`): that one is not heard once the shortcut is
+/// given back (another app in front), and a hold went on without its key. The
+/// key itself is asked only of its modifiers: the system keeps a hot key's
+/// press from everyone, and may not count it as down.
+pub fn down(keys: Option<mado_core::shortcut::Shortcut>) -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+    }
+    keys.is_none_or(|k| unsafe { CGEventSourceFlagsState(0) } & k.mods == k.mods)
+}
+
+/// Mado's own window put at `to` at once, by AppKit. On the main thread.
+pub fn own_put(id: u64, to: &Rect) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    let Some(window) = objc2_app_kit::NSApplication::sharedApplication(mtm).windowWithWindowNumber(id as isize) else { return false };
+    let top = NSScreen::screens(mtm).firstObject().map_or(0., |s| s.frame().size.height);
+    window.setFrame_display(objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(to.x, top - to.y - to.h), objc2_foundation::NSSize::new(to.w, to.h)), true);
+    true
 }
 
 /// Mado's own window in front: its number and its frame. On the main

@@ -31,6 +31,8 @@ mod status_item;
 mod footprint;
 #[cfg(target_os = "macos")]
 mod snap;
+#[cfg(target_os = "macos")]
+mod tiling;
 
 /// Whether a script's copy stays out of the person's way (`MADO_BEHIND`, with
 /// `MADO_GO`): its windows past the screen's edge, no icon in the Dock or the
@@ -223,6 +225,79 @@ pub fn place_own(_action: Action, _screens: &[Screen], _memory: &Mutex<Memory>) 
     Err(Refused::Elsewhere)
 }
 
+/// Every window of the last tiling put back, off the main thread, for a
+/// Restore with Mado's own window in front that had nothing to go back to.
+/// Elsewhere it refuses.
+#[cfg(target_os = "macos")]
+pub fn put_tiling_back(screens: &[Screen], memory: &Mutex<Memory>) -> Result<(), Refused> {
+    place::put_tiling_back(screens, memory)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn put_tiling_back(_screens: &[Screen], _memory: &Mutex<Memory>) -> Result<(), Refused> {
+    Err(Refused::Elsewhere)
+}
+
+/// A key held, for what goes on while it is (`Action::goes_on`): its number,
+/// of which there is one at a time, and none once it is let go. The person's
+/// own wait before a held key repeats, in System Settings; none where they
+/// turned repeating off.
+pub static HOLD: Hold = Hold(std::sync::atomic::AtomicU64::new(0));
+
+pub struct Hold(std::sync::atomic::AtomicU64);
+
+impl Hold {
+    /// Another press, or the end of the last: whatever went on stops.
+    pub fn turn(&self) -> u64 {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    pub fn is(&self, n: u64) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == n
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn repeat_after() -> Option<std::time::Duration> {
+    let wait = objc2_app_kit::NSEvent::keyRepeatDelay();
+    (wait > 0. && wait < 10.).then(|| std::time::Duration::from_secs_f64(wait))
+}
+#[cfg(not(target_os = "macos"))]
+pub fn repeat_after() -> Option<std::time::Duration> {
+    None
+}
+
+/// The window in front made larger or smaller for as long as the hold `n` of
+/// `keys` lasts, off the main thread. Elsewhere it refuses.
+#[cfg(target_os = "macos")]
+pub fn go_on(action: Action, keys: Option<Shortcut>, n: u64, screens: &[Screen], memory: &Mutex<Memory>) -> Result<(), Refused> {
+    place::go_on(action, keys, n, screens, memory)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn go_on(_action: Action, _keys: Option<Shortcut>, _n: u64, _screens: &[Screen], _memory: &Mutex<Memory>) -> Result<(), Refused> {
+    Err(Refused::Elsewhere)
+}
+
+/// Whether the hold still lasts. From any thread.
+#[cfg(target_os = "macos")]
+pub fn still_held(keys: Option<Shortcut>, n: u64) -> bool {
+    HOLD.is(n) && place::down(keys)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn still_held(_keys: Option<Shortcut>, _n: u64) -> bool {
+    false
+}
+
+/// Mado's own window, the window `id`, put at a frame, a step of such a hold,
+/// and noted once it is over. On the main thread, outside any update.
+#[cfg(target_os = "macos")]
+pub fn own_put(id: u64, to: &Rect) -> bool {
+    place::own_put(id, to)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn own_put(_id: u64, _to: &Rect) -> bool {
+    false
+}
+
 /// How long a move of Mado's own window takes, as macOS's tiling's.
 #[cfg(target_os = "macos")]
 pub const TILE_MS: u64 = place::TILE_MS;
@@ -357,21 +432,22 @@ pub const DESKTOP_SETTINGS: &str = "x-apple.systempreferences:com.apple.Desktop-
 /// before macOS 15, which has no such tiling, and on other systems.
 #[cfg(target_os = "macos")]
 pub fn system_tiling() -> Option<bool> {
-    use objc2::AllocAnyThread as _;
-    use objc2_foundation::{NSProcessInfo, NSString, NSUserDefaults};
-    if NSProcessInfo::processInfo().operatingSystemVersion().majorVersion < 15 {
-        return None;
-    }
-    let settings = NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str("com.apple.WindowManager")))?;
-    let on = |key: &str| {
-        let key = NSString::from_str(key);
-        settings.objectForKey(&key).is_none() || settings.boolForKey(&key)
-    };
-    Some(on("EnableTilingByEdgeDrag") || on("EnableTopTilingByEdgeDrag"))
+    tiling::on()
 }
 #[cfg(not(target_os = "macos"))]
 pub fn system_tiling() -> Option<bool> {
     None
+}
+
+/// A message each time it is turned on or off, in System Settings or
+/// anywhere else. Elsewhere none comes.
+#[cfg(target_os = "macos")]
+pub fn tiling_changes() -> futures::channel::mpsc::UnboundedReceiver<()> {
+    tiling::changes()
+}
+#[cfg(not(target_os = "macos"))]
+pub fn tiling_changes() -> futures::channel::mpsc::UnboundedReceiver<()> {
+    futures::channel::mpsc::unbounded().1
 }
 
 // -- Accessibility ---------------------------------------------------------------
@@ -444,14 +520,14 @@ pub fn trust_changes() -> futures::channel::mpsc::UnboundedReceiver<()> {
 
 // -- the shortcuts ---------------------------------------------------------------
 
-/// The presses of the shortcuts `set_hotkeys` holds, each as its action.
-/// Elsewhere none come.
+/// The shortcuts `set_hotkeys` holds as they are pressed (true) and let go,
+/// each as its action. Elsewhere none come.
 #[cfg(target_os = "macos")]
-pub fn install_hotkeys() -> Option<futures::channel::mpsc::UnboundedReceiver<u32>> {
+pub fn install_hotkeys() -> Option<futures::channel::mpsc::UnboundedReceiver<(u32, bool)>> {
     hotkeys::install()
 }
 #[cfg(not(target_os = "macos"))]
-pub fn install_hotkeys() -> Option<futures::channel::mpsc::UnboundedReceiver<u32>> {
+pub fn install_hotkeys() -> Option<futures::channel::mpsc::UnboundedReceiver<(u32, bool)>> {
     None
 }
 

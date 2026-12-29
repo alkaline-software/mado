@@ -6,7 +6,7 @@ Where each part is, a line a file.
 Cargo.toml                 the workspace and the one version; the zed revision is pinned in Cargo.lock
 crates/mado-core/          everything without a window
   src/action.rs              the 20 actions in four groups: key, name, group, default shortcut
-  src/layout.rs              where a window goes: plan, the tilings, settle, Restore, a drag away
+  src/layout.rs              where a window goes: plan, the tilings and their way back, a size held, settle, Restore, a drag away
   src/snap.rs                the snap areas: which action a cursor at an edge or a corner asks for
   src/shortcut.rs            modifiers and a Mac key code; config text "ctrl-alt-left"; display "⌃⌥←"
   src/config.rs              ~/.alkaline/mado/config.json: shortcuts, snap areas, ignored apps, the menu bar item
@@ -25,7 +25,7 @@ crates/mado-app/           the window
   src/assets.rs i18n.rs      where a picture is found: assets/, the studio's icons, the toolkit's; the window's words in eight languages
   src/licenses.rs            the notices of what the app is made with (assets/licenses.txt), opened from About
   src/sys.rs                 every call to the system, a body for each; the Mac's in sys/
-  src/sys/                   ax.rs, apps.rs (which apps may be moved, the running ones, the note of an enhanced mode), place.rs, hotkeys.rs, keys.rs, snap.rs, footprint.rs, status_item.rs
+  src/sys/                   ax.rs, apps.rs (which apps may be moved, the running ones, the note of an enhanced mode), place.rs, hotkeys.rs, keys.rs, snap.rs, tiling.rs (macOS's own, on or off), footprint.rs, status_item.rs
   src/csd.rs ui_state.rs     the window's own buttons where the system draws none; what is remembered
   assets/ themes/ locales/   each action's picture and the pointer, the app icon, the menu bar image; the palette; the words
   macos/                     the Info.plist additions (LSUIElement, the languages)

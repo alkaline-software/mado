@@ -240,14 +240,15 @@ fn main() {
         .detach();
 
         if !probe {
-            // The shortcuts: each press, by its action's place in the list.
+            // The shortcuts: each press and each release, by its action's
+            // place in the list.
             if let Some(mut presses) = sys::install_hotkeys() {
                 let m = model.clone();
                 cx.spawn(async move |cx| {
                     use futures::StreamExt as _;
-                    while let Some(n) = presses.next().await {
+                    while let Some((n, down)) = presses.next().await {
                         let Some(action) = Action::ALL.get(n as usize).copied() else { continue };
-                        let _ = m.update(cx, |m, cx| m.run(action, cx));
+                        let _ = m.update(cx, |m, cx| if down { m.pressed(action, cx) } else { m.let_go(Some(action)) });
                     }
                 })
                 .detach();
@@ -318,6 +319,17 @@ fn main() {
             use futures::StreamExt as _;
             while trust.next().await.is_some() {
                 let _ = m.update(cx, |m, cx| m.check_trust_soon(cx));
+            }
+        })
+        .detach();
+
+        // macOS's own tiling turned on or off, wherever it is.
+        let mut tiling = sys::tiling_changes();
+        let m = model.clone();
+        cx.spawn(async move |cx| {
+            use futures::StreamExt as _;
+            while tiling.next().await.is_some() {
+                let _ = m.update(cx, |m, cx| m.check_system_tiling(cx));
             }
         })
         .detach();

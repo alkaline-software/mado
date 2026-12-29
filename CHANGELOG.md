@@ -10,7 +10,12 @@
 6. **Restore finds a screen.** A window whose display was unplugged comes back on one that is there.
 7. **New icons**, the studio's own, and hovers that fade. Menus, pages and scroll bars fade where they stand. A button on a lit row or field brightens, with no second highlight behind it. An update never puts your choices back.
 8. **Restore answers at once**, as does a shortcut in an app with no Move & Resize of its own.
-9. **Settings laid out anew.** Actions is Shortcuts now, every group has its name, and every list and button is as in Alkaline's other apps. A list stays by its button as the window changes size.
+9. **Restore takes back a tiling.** Right after Tile in Rows, in Columns or in a Grid, one Restore puts every window back as it stood.
+10. **Hold Larger or Smaller** and the window goes on growing or shrinking until you let go.
+11. **Undo for Clear All and Restore Defaults.** After a press, the button itself takes it back for eight seconds.
+12. **Told at the start when macOS tiles too.** While macOS's own tiling clashes with Mado's snap areas, General says so and leads to where it is turned off.
+13. **Corners at the foot of the screen fit.** Bottom Left and Bottom Right after Maximize are the right height, and Smaller works on a window at the screen's foot.
+14. **Settings laid out anew.** Actions is Shortcuts now, every group has its name, and every list and button is as in Alkaline's other apps. A list stays by its button as the window changes size. They open on General every time.
 
 ## v0.1.5
 

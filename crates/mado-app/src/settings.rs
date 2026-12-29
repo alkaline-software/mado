@@ -22,7 +22,7 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use mado_core::action::{Action, Group};
-use mado_core::config::Config;
+use mado_core::config::{Config, Sweep};
 use mado_core::update;
 use settings_panel::{card_ground, group, line, line_noted, passing, rail_ground, APART, CONTROL_H, CONTROL_W, FOOT, LEAST, NOTE_FOR, PAGE_X, RAIL_ROW, RAIL_W, SIZE, TOP_H};
 
@@ -293,7 +293,7 @@ impl Mado {
         // one back on Shortcuts.
         let aside = match section {
             "general" => Some(self.language_pill(cx)),
-            "shortcuts" => Some(h_flex().gap(px(8.)).child(self.clear_pill(cx)).child(self.reset_pill(cx)).into_any_element()),
+            "shortcuts" => Some(h_flex().gap(px(8.)).child(self.sweep_pill(Sweep::Clear, cx)).child(self.sweep_pill(Sweep::Defaults, cx)).into_any_element()),
             _ => None,
         };
         let notice = self.notice(cx);
@@ -393,13 +393,14 @@ impl Mado {
     /// The rail of sections, under the traffic lights: an icon and a name
     /// a section, the chosen one on a plate. A section with something
     /// waiting wears a dot in the accent: General while Accessibility is
-    /// not given, About while a newer version waits. Its empty room drags
+    /// not given or macOS's own tiling meets Mado's, About while a newer
+    /// version waits. Its empty room drags
     /// the window.
     fn settings_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let current = self.settings_section;
         let waiting = |key: &str| match key {
-            "general" => !self.trusted,
+            "general" => !self.trusted || self.tiling_clashes(),
             "about" => self.update.found.is_some(),
             _ => false,
         };
@@ -437,9 +438,6 @@ impl Mado {
                             this.settings_scroll.set_offset(point(px(0.), px(0.)));
                             this.stop_recording(cx);
                             this.say_record(None);
-                            let mut ui = crate::ui_state::UiState::load();
-                            ui.settings_section = Some(key.to_string());
-                            ui.save();
                         }
                         cx.notify();
                     }))
@@ -501,7 +499,14 @@ impl Mado {
             cx,
         ));
         let said = |words: &'static str| Some(words.into_any_element());
-        vec![
+        // Last, so that it comes and goes with nothing under it to move; it
+        // fades out saying what became of it. A card with no name over it: the
+        // row says what it is, and the page fits the window in every language.
+        let clash = self.tiling_clashes();
+        let fading = self.motion.amount("tiling-clash", clash, cx);
+        let tiling = (clash || fading.is_some()).then(|| self.system_tiling_row(cx)).flatten();
+        let tiling = tiling.map(|row| div().opacity(fading.unwrap_or(1.)).when(fading.is_some(), |d| d.child(next_frame())).child(group(None, None, vec![row], &theme)).into_any_element());
+        let mut rows = vec![
             group(Some(t("Appearance").into()), None, vec![line(t("Theme"), None, looks.into_any_element(), &theme)], &theme),
             group(
                 Some(t("App").into()),
@@ -519,7 +524,9 @@ impl Mado {
                 &theme,
             ),
             group(Some(t("Permissions").into()), None, vec![line(access_name, access_line, access, &theme)], &theme),
-        ]
+        ];
+        rows.extend(tiling);
+        rows
     }
 
     /// Snap Areas, on Shortcuts under the palette: the switch at the right
@@ -556,7 +563,8 @@ impl Mado {
         group(Some(t("Snap Areas").into()), Some(on), rows, &theme)
     }
 
-    /// macOS's own tiling, which takes the same drags: whether it is on,
+    /// macOS's own tiling, on Shortcuts at every time and on General while it
+    /// meets Mado's. It takes the same drags: whether it is on,
     /// as a badge at the row's right, and a way to Desktop & Dock, where it
     /// is turned off, under a line that says to keep it off, whatever its
     /// state. Off is as Mado asks, a badge in the success color; on while
@@ -567,7 +575,7 @@ impl Mado {
     fn system_tiling_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme().clone();
         let on = self.system_tiling?;
-        let clash = on && self.cfg.snapping.on;
+        let clash = self.tiling_clashes();
         let (icon, word, ink, ground) = match (on, clash) {
             (false, _) => (Some("icons/check.svg"), t("Off"), theme.success, theme.success.opacity(0.1)),
             // Said as what is not yet done, not as a state that reads well.
@@ -858,41 +866,43 @@ impl Mado {
         true
     }
 
-    /// Every shortcut cleared, at the left of Restore Defaults: pale while
-    /// no action has one.
-    fn clear_pill(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Every shortcut cleared, or back to its default, at the right of the
+    /// section's name: pale while there is nothing to change. Pressed, it says
+    /// Undo where it stands for eight seconds, in a width that holds either
+    /// word in every state (`docs/design.md`, A press moves nothing).
+    fn sweep_pill(&mut self, by: Sweep, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let off = self.cfg.shortcuts_are_none();
-        small_pill("clear-shortcuts", "icons/eraser.svg", t("Clear All"), Press::Quiet, off, &theme)
-            .h(CONTROL_H)
-            // A press on it is not a drag of the window's top.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(!off, |d| {
-                d.on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.stop_recording(cx);
-                    this.clear_shortcuts(cx);
-                }))
-            })
-            .into_any_element()
-    }
-
-    /// Every shortcut back to its default, at the section's name's right: pale while they all are.
-    fn reset_pill(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let off = self.cfg.shortcuts_are_defaults();
-        small_pill("reset-shortcuts", "icons/rotate.svg", t("Restore Defaults"), Press::Quiet, off, &theme)
-            .h(CONTROL_H)
-            // A press on it is not a drag of the window's top.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(!off, |d| {
-                d.on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.stop_recording(cx);
-                    this.reset_shortcuts(cx);
-                }))
-            })
-            .into_any_element()
+        let undo = self.swept.as_ref().is_some_and(|(s, _)| s.by == by);
+        let (id, icon, word, nothing) = match by {
+            Sweep::Clear => ("clear-shortcuts", "icons/eraser.svg", t("Clear All"), self.cfg.shortcuts_are_none()),
+            Sweep::Defaults => ("reset-shortcuts", "icons/rotate.svg", t("Restore Defaults"), self.cfg.shortcuts_are_defaults()),
+        };
+        let pill = |id: String, undo: bool| {
+            let (icon, word) = if undo { ("icons/undo-2.svg", t("Undo")) } else { (icon, word) };
+            small_pill(SharedString::from(id), icon, word, Press::Quiet, !undo && nothing, &theme).h(CONTROL_H)
+        };
+        let room = [false, true].map(|undo| div().h_0().overflow_hidden().invisible().child(pill(format!("{id}-{undo}"), undo)));
+        let press = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            swallow_click(window, cx);
+            this.stop_recording(cx);
+            if undo {
+                this.unsweep_shortcuts(cx);
+            } else {
+                this.sweep_shortcuts(by, cx);
+            }
+        });
+        let mut press = Some(press);
+        let words = &mut self.sweep_words[by as usize];
+        let shown = words.drawn(undo, px(0.), |word, showing| {
+            if !showing {
+                return pill(format!("{id}-going"), word).w_full().into_any_element();
+            }
+            // One id for both words, so the pointer's light stays on it.
+            let press = press.take().filter(|_| undo || !nothing);
+            pill(id.into(), word).w_full().when_some(press, |d, press| d.on_click(press)).into_any_element()
+        });
+        // A press on it is not a drag of the window's top.
+        v_flex().flex_shrink_0().children(room).child(shown).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).into_any_element()
     }
 
     /// About, the same in every product: the title card, set as a film's
