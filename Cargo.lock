@@ -3430,7 +3430,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "mado-app"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3461,7 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "mado-core"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "dirs 5.0.1",
  "serde",
