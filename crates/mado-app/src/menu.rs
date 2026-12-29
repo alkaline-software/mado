@@ -18,7 +18,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use crate::scroll::{rows_in_sight, show_row, Scrollers};
-use crate::widgets::{chosen, float_shadow_at, hover_layer, lift, mix, next_frame, press_off, run, swallow_click, MENU_IN, MENU_OUT};
+use crate::widgets::{chosen, float_shadow_at, hover_layer, lift, mix, next_frame, press_off, run, swallow_click, told, MENU_IN, MENU_OUT};
 
 /// What stands before a row's words.
 #[derive(Clone)]
@@ -42,8 +42,9 @@ pub struct Entry {
 
 pub struct Menu {
     pub what: &'static str,
-    /// The field it drops from.
+    /// The field it drops from, where it was as it was pressed, and what keeps to it since.
     under: Bounds<Pixels>,
+    hung: Hung,
     pub entries: Vec<Entry>,
     /// Its rows are on or off each by itself, and a press on one leaves it open.
     pub ticks: bool,
@@ -114,7 +115,7 @@ pub fn struck(entries: &[Entry], lit: Option<usize>, key: &Keystroke) -> Struck 
 impl Menus {
     pub fn show(&mut self, what: &'static str, under: Bounds<Pixels>, ticks: bool, entries: Vec<Entry>) {
         self.gone = None;
-        self.open = Some(Menu { what, under, entries, ticks, lit: None, scroll: ScrollHandle::new(), born: Cell::default() });
+        self.open = Some(Menu { what, under, hung: Hung::default(), entries, ticks, lit: None, scroll: ScrollHandle::new(), born: Cell::default() });
     }
 
     pub fn is_open(&self, what: &str) -> bool {
@@ -210,10 +211,11 @@ fn card<V: 'static>(m: &Menu, going: Option<Instant>, on: Answers<V>, window: &W
     };
 
     let n = m.entries.len();
+    let under = m.hung.bounds(m.under);
     let lines = m.entries.iter().filter(|e| e.apart).count() as f32 * RULE;
     let each = ROW_H + GAP;
     // Under the field, or over it where there is more room there.
-    let (above, below) = (f32::from(m.under.top()) - OFF - EDGE, f32::from(window.viewport_size().height - m.under.bottom()) - OFF - EDGE);
+    let (above, below) = (f32::from(under.top()) - OFF - EDGE, f32::from(window.viewport_size().height - under.bottom()) - OFF - EDGE);
     let fits = |room: f32| ((room - 2. * (PAD + 1.) - lines + GAP) / each).floor().max(1.) as usize;
     let up = fits(below) < n.min(MOST) && fits(above) > fits(below);
     let shown = n.min(MOST).min(fits(if up { above } else { below }));
@@ -246,15 +248,15 @@ fn card<V: 'static>(m: &Menu, going: Option<Instant>, on: Answers<V>, window: &W
             (1. - t, moving)
         }
     };
-    let wide = m.under.size.width.max(px(LEAST));
+    let wide = under.size.width.max(px(LEAST));
     let (solid, shadow) = lift(t);
     let high = tall + 2. * (PAD + 1.);
-    let top = if up { f32::from(m.under.top()) - OFF - high } else { f32::from(m.under.bottom()) + OFF };
+    let top = if up { f32::from(under.top()) - OFF - high } else { f32::from(under.bottom()) + OFF };
     let card = div()
         .id(ElementId::Name(format!("menu-{}", m.what).into()))
         .absolute()
         .top(px(top))
-        .left(m.under.right() - wide)
+        .left(under.right() - wide)
         .w(wide)
         .p(px(PAD))
         .rounded(px(12.))
@@ -279,6 +281,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Instant>, on: Answers<V>, window: &W
         None => press_off(sheet.id("menu-sheet"), cx.listener(move |this, _, window, cx| close(this, window, cx))).into_any_element(),
         Some(_) => sheet.into_any_element(),
     };
+    let card = hanging(&m.hung, m.under, told(cx, close), card);
     div().absolute().inset_0().child(sheet).child(card).into_any_element()
 }
 

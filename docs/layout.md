@@ -32,6 +32,7 @@ crates/mado-app/           the window
 crates/icons/              the studio's icons, the same crate in every product
 crates/settings-panel/     what the settings are built from, the same crate in every product: the sizes, a group, a row, a list's field, the plan of the sections
 vendor/                    gpui, gpui-component and block, each with an UPSTREAM.md
-scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, film.R and languages.R (a probe's pictures checked), make-icon.sh and icon/, make-readme-gif.sh and readme/, icons/ (actions.R draws the actions' pictures from actions.tsv), dmg/, release-*.sh, licenses.R and licenses/ (the notices of all that is linked in)
+scripts/                   dev-app.sh, relaunch.sh, press-diff.R, corners.R, film.R and languages.R (a probe's pictures checked), make-icon.sh and icon/, make-readme-gif.sh and readme/, icons/ (actions.R draws the actions' pictures from actions.tsv), dmg/, release-*.sh, licenses.R and licenses/ (the notices of all that is linked in), records.R (records/)
 docs/                      attribution.md, design.md, placing.md, platform.md, probing.md, optimize.md, release.md
+records/                   what every optimization pass timed, looked at and left, a row a thing (optimize.csv), read and written with scripts/records.R
 ```

@@ -1143,7 +1143,7 @@ fn open_page(url: &str, cx: &mut App) {
 
 /// A field that drops a list (`settings_panel::pick`), lit under the pointer
 /// and while its list is open. It notes where it is drawn, for the list to
-/// hang off it.
+/// hang off it, and is marked, for the list to go where it goes.
 fn list_field(id: &'static str, mark: Option<AnyElement>, words: impl Into<SharedString>, open: bool, at: &Rc<Cell<Option<Bounds<Pixels>>>>, theme: &gpui_component::Theme) -> Stateful<Div> {
     let at = at.clone();
     let light = format!("list-{id}");
@@ -1152,12 +1152,13 @@ fn list_field(id: &'static str, mark: Option<AnyElement>, words: impl Into<Share
         .cursor_pointer()
         .child(hover_layer(light))
         .child(canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| ()).absolute().inset_0())
+        .child(gpui::mark(id))
 }
 
 /// A probe's step on the window, the pointer and the keys as events of its
 /// own, told to no view: what changed and asked for no draw shows as a
 /// difference from the picture after `fresh`. `tall:<points>` is the settings
-/// that tall. `drag:<what>,<x>,<y>` is a hand on
+/// that tall, `size:<w>,<h>` that wide and that tall. `drag:<what>,<x>,<y>` is a hand on
 /// the window of `MADO_ONLY`'s app (`sys::pretend_drag`), `carry:<x>,<y>` puts
 /// that window somewhere, `print` says where it is and whether the footprint
 /// shows. Whether the step was one of these.
@@ -1171,6 +1172,12 @@ pub fn drive(step: &str, cx: &mut App) -> bool {
         "tall" => {
             if let Some(handle) = crate::mado::get(cx).read(cx).settings {
                 let _ = handle.update(cx, |_, window, _| window.resize(size(SIZE.width, px(of(0)))));
+            }
+        }
+        // The settings that wide and that tall, as a hand on their edge makes them.
+        "size" => {
+            if let Some(handle) = crate::mado::get(cx).read(cx).settings {
+                let _ = handle.update(cx, |_, window, _| window.resize(size(position.x, position.y)));
             }
         }
         "drag" => crate::sys::pretend_drag(rest.split(',').next().unwrap_or(""), of(0) as f64, of(1) as f64),

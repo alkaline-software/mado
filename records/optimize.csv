@@ -1,0 +1,52 @@
+date,version,commit,part,item,unit,before,after,status,note
+2026-11-24,0.1.2,9007a02,memory,The settings open,MB,,53.5,checked,"49 to 58. A window that was closed is freed now, by the toolkit: its measure is in the standards' record."
+2026-11-24,0.1.2,9007a02,memory,"At rest, the settings never opened",MB,50,11,done,"A bundle decoded the Dock icon at every launch, though it carries it as its .icns."
+2026-11-24,0.1.2,9007a02,launch,The Dock icon decoded in a bundle,,,,done,62 ms of launch. A bundle leaves it out now.
+2026-11-24,0.1.2,9007a02,launch,Whether Optima and a Mincho are installed,ms,120,0.8,done,It listed all 296 families. Asked for by name (sys::has_font_family); the same faces are found.
+2026-11-24,0.1.2,9007a02,launch,From main to About's first frame in a bundle,ms,337,166,done,The shortcuts are held about 180 ms sooner. A copy of the dev bundle.
+2026-11-24,0.1.2,9007a02,rest,"At rest, the settings closed",%,,0,checked,No wakeups.
+2026-11-24,0.1.2,9007a02,rest,"At rest, the settings open",%,,0.2,checked,"0.1 to 0.3, and no idle wakeups. A bundle."
+2026-11-24,0.1.2,9007a02,settings,General and About: a frame,ms,,0.65,checked,0.4 to 0.9. Dev build.
+2026-11-24,0.1.2,9007a02,settings,Actions: a frame,ms,,1.45,checked,"1.0 to 1.9. Mado's own part is microseconds (the language 3.7, the shortcuts' state 3.6, the screens 16). Dev build."
+2026-11-24,0.1.2,9007a02,menu,The app in front changing builds the menu's lines,us,,6,checked,
+2026-11-24,0.1.2,9007a02,drag,"A press anywhere, on the drags' thread",ms,,0.6,checked,"The window server's topmost window, 0.2 to 0.3, then its app's windows and its frame."
+2026-11-24,0.1.2,9007a02,drag,An event of a drag: the window's frame,ms,,0.04,checked,"The window server gives it without asking the app and matched Accessibility's on every window shown, but takes 0.1."
+2026-11-24,0.1.2,9007a02,memory,Resident memory over openings of the settings,,,,checked,"About 9 MB over the first 15 and 30 KB an opening after, in malloc; no window is kept. Left then, and level at the fourth pass: 66 MB after 5, 30 and 90 openings."
+2026-11-24,0.1.3,d3060cc,settings,General: a frame,ms,,1.15,checked,"1.86 at the 90th percentile. Dev build, 300 frames."
+2026-11-24,0.1.3,d3060cc,settings,Actions with the corner masks: a frame,ms,1.66,1.72,checked,"Without them, then with. 2.69 and 2.82 at the 90th percentile, within the noise. Dev build, 300 frames."
+2026-11-24,0.1.3,d3060cc,settings,About with its corner mask: a frame,ms,0.94,0.71,checked,"Without it, then with. 1.46 and 1.38 at the 90th percentile, within the noise. Dev build, 300 frames."
+2026-11-24,0.1.3,d3060cc,rest,"At rest, the settings open",%,,0.3,checked,"0.2 to 0.4 and 0 to 1 idle wakeups a second on every section, the same for the code before beside it. A probe copy."
+2026-12-09,0.1.5,bec7966,settings,A passing note's fade out,ms,41.5,400,done,"Longer is the mend: 3 or 4 frames over 33 to 50 before, 25 frames after. The system wakes a timer of six seconds up to a tenth late, so the fade is timed from the frame that starts it (Said). Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,paths,"The first paths::root of a new install, on the main thread",ms,42.2,0.033,done,"It ran pgrep for another Mado whenever its folder was missing. Asked only when ~/.mado is there, 41.3 then. Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,paths,paths::root after the first call,us,,0.095,checked,"0.06 to 0.13, a read of MADO_HOME and a copy of the path. Called at a load or a save, never at a frame."
+2026-12-09,0.1.5,bec7966,paths,The first paths::root with the folder there,us,,22,checked,"Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,footprint,The footprint shown again from ordered out,us,472,529,checked,"v0.1.4 left it ordered in at no opacity. The 60 more is orderFrontRegardless, once an area. Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,footprint,A slide of the footprint,us,142,155,checked,"Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,footprint,The footprint put away,us,80,82,checked,"Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,footprint,The footprint's first show in a run,ms,6,6,checked,"The panel being made. Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,footprint,The window server's share of the footprint ordered in or out,,,,checked,Not compared: the machine was too busy to see a change that small.
+2026-12-09,0.1.5,bec7966,rest,"At rest after the footprint has faded, the settings open",%,0.3,0.3,checked,"No idle wakeups, and one window on the screen where there were two. Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,rest,"At rest, the settings closed",%,,0,checked,"No idle wakeups. Dev builds, median of five runs, a busy Mac."
+2026-12-09,0.1.5,bec7966,rest,"At rest, open on About",%,,0.25,checked,"0.2 to 0.3, with a note shown or without: a note between its fades asks for no frame. Dev builds, median of five runs, a busy Mac."
+2026-12-27,0.1.6,deccd67,shortcut,"A shortcut whose command the app has off, press to placed",ms,216,4.5,done,"208 to 223 before, 3 to 6 after. Mado waited 200 ms for a window that would not move; the item is asked first whether it is on, 0.1 ms. 20 presses, dev builds, a busy Mac."
+2026-12-27,0.1.6,deccd67,shortcut,A shortcut in an app with no Move & Resize: the walk of its menus,,,,done,"16 to 26 ms at every press, one reading in each of four apps. That an app has none is kept for a minute or until it next comes to the front."
+2026-12-27,0.1.6,deccd67,shortcut,"A shortcut in an app with no menus at all, press to placed",ms,4.7,3.1,done,"The 10th to 90th percentile 2.4 to 11.3 before, 1.7 to 8.0 after. 42 presses, dev builds."
+2026-12-27,0.1.6,deccd67,shortcut,The first use of each of the seven commands in an app,ms,21.5,18,done,"A walk each of 11 to 32 before; one walk for all of 12 to 24 after, an item a question where it was four. Dev builds."
+2026-12-27,0.1.6,deccd67,drag,"What a drag of words asks their app in 2.4 s, 120 moves",count,120,42,done,"Of two trips each before, one after. A drag that moves no window asks ten times a second once it is clear that it does not; a window that sets off late is still snapped."
+2026-12-27,0.1.6,deccd67,settings,The main thread held as the picker of apps opens,,,,done,"26 to 30 ms before, none now."
+2026-12-27,0.1.6,deccd67,settings,"The names of the ignored apps, asked of the system at every frame",,,,done,0.1 ms an app and 39 the first time. They are kept while the settings are open.
+2026-12-27,0.1.6,deccd67,program,The release's binary,MB,25.5,18.4,done,"One SVG engine in place of two, and the program linked as one (lto fat, one codegen unit), with 4.4 GB of memory at the most. 16.9 at v0.1.5."
+2026-12-27,0.1.6,deccd67,shortcut,From the press to the window known and its frame read,ms,0.75,0.7,checked,0.70 to 0.81 before. From there to a glide's first step is the app's own drawing.
+2026-12-27,0.1.6,deccd67,shortcut,"A shortcut in front that glides, press to setting off",ms,,40.5,checked,"About 26 to 55, the same 16 moves of 20 as before."
+2026-12-27,0.1.6,deccd67,shortcut,A shortcut pressed again on a window already in its place,ms,,200,checked,"It waits unseen, and the next press waits for it."
+2026-12-27,0.1.6,deccd67,memory,"At rest, the settings never opened",MB,,12,checked,"The release's build in a bundle, no idle wakeups, 0%."
+2026-12-27,0.1.6,deccd67,memory,"The settings opened 5, 30 and 90 times",MB,,66,checked,"The same after each. A bare dev build, 32 of it the Dock's icon, which a bundle does not decode."
+2026-12-27,0.1.6,deccd67,shortcut,A shortcut and a drag as the system tells of them,,,,left,Not timed: a probe copy has neither. From the hot key to Mado::run is one message to the main thread.
+2026-12-28,0.1.6,38b5994,settings,"Menus, sheets and pages that fade where they stand, and a box's edge drawn once",,,,checked,Each change takes something away from a frame and adds no call to one. Read and not timed.
+2026-12-28,0.1.6,38b5994,engine,"Round corners told to what is in a box, scroll bars, a frame owed: the engine and the shared crates",,,,checked,Timed in Sekai. Their measures are in the standards' record.
+2026-12-28,0.1.6,29eb43f,rest,The settings open and untouched: the processor in ten seconds,s,,0.01,checked,
+2026-12-28,0.1.6,29eb43f,memory,The settings open,MB,,91,checked,"A bare dev build, 32 of it the Dock picture a bundle never makes."
+2026-12-28,0.1.6,29eb43f,engine,Boxes that cut what they hold to their curves: the engine and the shared crates,,,,checked,Timed in Sekai: no frame is longer for it. Their measures are in the standards' record.
+2026-12-29,0.1.6,74ce300,rest,The settings open and untouched: the processor in ten seconds,s,,0.01,checked,
+2026-12-29,0.1.6,74ce300,memory,The settings open,MB,,91,checked,"A bare dev build, as at the pass before."
+2026-12-29,0.1.6,74ce300,engine,One highlight at a time: the engine and the shared crates,,,,checked,Timed for every app at once. Their measures are in the standards' record.
