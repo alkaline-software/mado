@@ -299,6 +299,7 @@ fn extent(v: Ref) -> Option<(f64, f64)> {
 pub struct Element(Ref);
 
 unsafe impl Send for Element {}
+unsafe impl Sync for Element {}
 
 impl Drop for Element {
     fn drop(&mut self) {

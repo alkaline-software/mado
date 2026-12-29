@@ -39,6 +39,7 @@ About `sys.rs` and `sys/` (`ax.rs`, `apps.rs`, `place.rs`, `hotkeys.rs`, `keys.r
 
 - **Which windows are on a screen** is the window server's answer (`CGWindowListCopyWindowInfo`, on screen, desktop left out): each window's app and number, front to back, for the Space in front. It asks no app, so it answers at once. Each app with one of them is asked for its windows (`AXWindows`), and a window counts when its number is in the list, it is a standard window, not minimized and not full screen, and most of it is on the screen. An app's windows alone, from Accessibility, would bring those of other Spaces and the minimized.
 - **Restore after one** reads the same windows again (`place::untile`) and moves those the memory says stand where the tiling left them. With Mado's own window in front, which only the main thread moves, that window's own Restore is tried first.
+- **The apps are asked and their windows moved at once**, each app on a thread of its own (`place::each_at_once`) and its windows one after another, so the windows land together and an app slow to draw holds up its own alone.
 - **It runs on the background executor**, as a move of the window in front does, and leaves Mado's own windows where they are.
 
 ## The menu bar and the Dock

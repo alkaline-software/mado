@@ -558,15 +558,15 @@ struct Shown {
 fn shown() -> Vec<Shown> {
     let own = std::process::id() as i32;
     let on_screen = super::ax::windows_on_screen();
-    let mut pids: Vec<i32> = Vec::new();
+    let mut apps: Vec<i32> = Vec::new();
     for (pid, _) in &on_screen {
-        if *pid != own && !pids.contains(pid) && apps::may_move(*pid) {
-            pids.push(*pid);
+        if *pid != own && !apps.contains(pid) && apps::may_move(*pid) {
+            apps.push(*pid);
         }
     }
-    let mut found = Vec::new();
-    for pid in pids {
-        let Some(app) = Element::app(pid) else { continue };
+    let of = |pid: i32| {
+        let mut found = Vec::new();
+        let Some(app) = Element::app(pid) else { return found };
         for window in app.windows() {
             let said = window.values(["AXSubrole", "AXMinimized", "AXFullScreen", "AXPosition", "AXSize"]);
             if said.string(0).as_deref() != Some("AXStandardWindow") || said.bool(1) == Some(true) || said.bool(2) == Some(true) {
@@ -579,21 +579,51 @@ fn shown() -> Vec<Shown> {
             let Some(at) = said.frame(3, 4) else { continue };
             found.push(Shown { app: app.clone(), window, id, at });
         }
-    }
-    found
+        found
+    };
+    each_at_once(&apps, |pid| of(*pid)).into_iter().flatten().collect()
 }
 
-/// Several windows put at their plans' frames, each app out of its enhanced
-/// mode the while (`apply`): each one's number, its plan, where it was and
-/// where it is.
+/// One thing done for each of several apps, all of them at once and each on a
+/// thread of its own, at the person's priority: an app slow to answer or to
+/// draw holds up its own windows and nobody else's. In the order given.
+fn each_at_once<T: Sync, R: Send>(of: &[T], what: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    extern "C" {
+        fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+    }
+    const USER_INTERACTIVE: u32 = 0x21;
+    let what = &what;
+    std::thread::scope(|scope| {
+        let begun: Vec<_> = of
+            .iter()
+            .map(|one| {
+                scope.spawn(move || {
+                    unsafe { pthread_set_qos_class_self_np(USER_INTERACTIVE, 0) };
+                    what(one)
+                })
+            })
+            .collect();
+        begun.into_iter().filter_map(|t| t.join().ok()).collect()
+    })
+}
+
+/// Several windows put at their plans' frames, the apps at once and an app's
+/// own one after another, each app out of its enhanced mode the while
+/// (`apply`): each one's number, its plan, where it was and where it is.
 fn apply_all(plans: &[(&Shown, Plan)], screens: &[Screen]) -> Vec<(u64, Plan, Rect, Rect)> {
-    let mut out: Vec<Plain> = Vec::new();
-    for (w, _) in plans {
-        if !out.iter().any(|p| p.0.pid() == w.app.pid()) {
-            out.extend(Plain::hold(&w.app));
+    let mut apps: Vec<(Option<i32>, Vec<&(&Shown, Plan)>)> = Vec::new();
+    for one in plans {
+        let pid = one.0.app.pid();
+        match apps.iter_mut().find(|a| a.0 == pid) {
+            Some(a) => a.1.push(one),
+            None => apps.push((pid, vec![one])),
         }
     }
-    plans.iter().map(|(w, plan)| (w.id, *plan, w.at, apply(Some(&w.app), &w.window, plan, screens))).collect()
+    let put = each_at_once(&apps, |(_, windows)| {
+        let _plain = windows.first().and_then(|(w, _)| Plain::hold(&w.app));
+        windows.iter().map(|(w, plan)| (w.id, *plan, w.at, apply(Some(&w.app), &w.window, plan, screens))).collect::<Vec<_>>()
+    });
+    put.into_iter().flatten().collect()
 }
 
 /// The last tiling taken back, every window to where it stood before it
@@ -623,7 +653,9 @@ pub fn put_tiling_back(screens: &[Screen], memory: &Mutex<Memory>) -> Result<(),
 /// frame or as fast as its app takes them. Let go, it stays at the last step.
 /// The whole of the hold is one move, which Restore goes back over as it does
 /// one press. The memory is held throughout, so another shortcut, which ends
-/// the hold (`HOLD`), is carried out after it.
+/// the hold (`HOLD`), is carried out after it. While its app hangs the window
+/// waits, and so does the clock: steps sent on would all be taken as the app
+/// woke, and a window nobody saw move stood over the whole screen.
 pub fn go_on(action: Action, keys: Option<mado_core::shortcut::Shortcut>, n: u64, screens: &[Screen], memory: &Mutex<Memory>) -> Result<(), Refused> {
     let _move = Move::begin();
     let mut memory = memory.lock().unwrap_or_else(|e| e.into_inner());
@@ -634,20 +666,23 @@ pub fn go_on(action: Action, keys: Option<mado_core::shortcut::Shortcut>, n: u64
     let screen = layout::screen_of(&from, screens).ok_or(Refused::NoWindow)?;
     let area = screens[screen].area;
     let _plain = Plain::hold(&app);
-    let since = std::time::Instant::now();
-    let (mut to, mut steps) = (from, 0);
+    let mut since = std::time::Instant::now();
+    let (mut to, mut steps, mut answers) = (from, 0, true);
     while super::still_held(keys, n) {
         let (next, end) = layout::held(&from, &area, action == Action::Larger, since.elapsed());
         if next != to {
             // Never past the area's foot between the two calls (`layout::first`).
-            if action == Action::Larger {
-                window.set_position(next.x, next.y);
-                window.set_size(next.w, next.h);
+            answers = if action == Action::Larger {
+                window.set_position(next.x, next.y) & window.set_size(next.w, next.h)
             } else {
-                window.set_size(next.w, next.h);
-                window.set_position(next.x, next.y);
-            }
+                window.set_size(next.w, next.h) & window.set_position(next.x, next.y)
+            };
             (to, steps) = (next, steps + 1);
+            let asked = std::time::Instant::now();
+            while !answers && super::still_held(keys, n) {
+                answers = frame_of(&window).is_some();
+            }
+            since += asked.elapsed();
         }
         if end {
             break;
@@ -660,7 +695,8 @@ pub fn go_on(action: Action, keys: Option<mado_core::shortcut::Shortcut>, n: u64
         return Ok(());
     }
     let plan = Plan { frame: to, screen, action, crossed: false };
-    let took = apply(Some(&app), &window, &plan, screens);
+    // One that hangs still has the last step to take, and is not asked again.
+    let took = if answers { apply(Some(&app), &window, &plan, screens) } else { to };
     memory.done(id, &plan, from, took, true);
     super::log(format_args!("{} held {:?}: {from:?} -> {took:?} in {steps} steps", action.key(), since.elapsed()));
     Ok(())

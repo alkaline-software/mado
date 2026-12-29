@@ -12,6 +12,8 @@ About keeping Mado fast and light: the three aims of a pass, how one is done, an
 - **What the person's finger waits for runs at the person's priority.** A thread of one's own starts at the default one, behind every build on the Mac.
 - **A path is a name, not a look at the disk.** Whatever the path's root once did to the disk is done once a run.
 - **A question to another app is a trip to it,** answered when that app is free. What a shortcut or a drag asks is asked in one question where it was four, an app's menus are walked once and what they hold is kept (`docs/platform.md`, Snap areas), and a drag that moves no window asks ten times a second.
+- **Several apps are asked at once,** each on a thread of its own at the person's priority (`place::each_at_once`), and an app's own windows one after another. One app after another, a tiling took the sum of what every app needs to draw; at once, it takes the slowest one's.
+- **What goes on while a key is held waits with its app.** A question that times out is answered later all the same, so steps sent on to an app that hangs are all taken as it wakes. The next step is told only once the app answers, and the time it did not is not counted (`place::go_on`).
 
 ## A pass
 

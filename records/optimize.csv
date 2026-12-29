@@ -50,3 +50,15 @@ date,version,commit,part,item,unit,before,after,status,note
 2026-12-29,0.1.6,74ce300,rest,The settings open and untouched: the processor in ten seconds,s,,0.01,checked,
 2026-12-29,0.1.6,74ce300,memory,The settings open,MB,,91,checked,"A bare dev build, as at the pass before."
 2026-12-29,0.1.6,74ce300,engine,One highlight at a time: the engine and the shared crates,,,,checked,Timed for every app at once. Their measures are in the standards' record.
+2026-12-29,0.1.6,4d2f414,tiling,"A tiling of 8 apps' windows that take 25 ms to draw, the press to the last placed",ms,273,35,done,"Restore after it 272 to 44. One app after another before, each on a thread of its own now (place::each_at_once), so a slow one holds up nobody else's. The frames are the same. Dev builds, near-clear windows of test apps, a load of 11 to 40."
+2026-12-29,0.1.6,4d2f414,tiling,"A tiling of 30 windows of 10 apps, 10 ms to draw",ms,423,55,done,"Restore after it 453 to 60; with nothing to draw 130 to 17, and 106 to 11. Dev builds, near-clear windows of test apps, a load of 11 to 40."
+2026-12-29,0.1.6,4d2f414,tiling,A tiling of 30 windows of one app,ms,,60,checked,Restore after it 51. An app's windows go one after another: it draws them so.
+2026-12-29,0.1.6,4d2f414,hold,Larger held for 4.5 s while its app hangs for 4.4,,,,done,"30 steps were sent, and the window stood over the whole screen as the app woke, 1.9 s of waiting after the release. The hold waits with the app now, its clock too: 18 steps, all from before, and no wait."
+2026-12-29,0.1.6,4d2f414,hold,The steps of a held Larger a second,count,,58,checked,"30 with an app that takes 25 ms to draw, 8 with 120, 4 with 300: each step waits for its app, and none is left behind the release."
+2026-12-29,0.1.6,4d2f414,hold,From the release to the hold's end,ms,,11,checked,"43 with an app that takes 120 ms to draw, 190 with 300."
+2026-12-29,0.1.6,4d2f414,rest,"The observer of macOS's own tiling, made at launch",ms,,0.7,checked,0.02 for each reading of the two switches. It wakes nothing at rest.
+2026-12-29,0.1.6,4d2f414,rest,"The person's own dev build after two hours of use: the processor, and at rest for 25 s",s,,0.60,checked,"0.60 s in 2 h 13 min, launch and all. At rest 0%, no idle wakeups, 16 MB. Read, not touched."
+2026-12-29,0.1.6,4d2f414,rest,The settings open and untouched: the processor in ten seconds,s,,0,checked,"No idle wakeups. 79 MB, a bare dev build."
+2026-12-29,0.1.6,4d2f414,settings,"General: a frame, without and with the row on macOS tiling",ms,0.38,0.42,checked,"About 100 frames each, to a canvas painted last, in German. 1.15 on November 24."
+2026-12-29,0.1.6,4d2f414,settings,"Shortcuts: a frame, as it stands and with a pill saying Undo",ms,0.58,0.59,checked,As above. Each pill is made with both its words in every state. 1.72 on November 24.
+2026-12-29,0.1.6,4d2f414,engine,"The engine, the toolkit and the shared crates since the last pass",,,,checked,"Theirs to time, in the standards' record."
