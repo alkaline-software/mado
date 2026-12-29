@@ -10,4 +10,15 @@ Mado sizes and places your Mac's windows. Press a shortcut, or drag a window to 
 
 Mado lives in the menu bar. It asks for Accessibility, which macOS requires of any app that moves another app's windows.
 
+## Acknowledgments
+
+Mado is built on the work of others. Our thanks to the people behind:
+
+- **[Rectangle](https://github.com/rxhanson/Rectangle)** by Ryan Hanson, and Spectacle by Eric Czarny before it. Mado's places, its first shortcuts and its edges of the screen are modeled on Rectangle's, written again in Rust.
+- **[GPUI](https://github.com/zed-industries/gpui)** by Zed Industries, which draws every window, and **[GPUI Kit](https://github.com/longbridge/gpui-kit)** by Longbridge, the controls in it. Mado carries copies of both with changes of its own.
+- **[objc2](https://github.com/madsmtm/objc2)** by Mads Marquart and Steven Sheldon, for the calls to macOS.
+- **[Kubai Icons](https://icons.kubai.design)**, the icons, with ours drawn in their hand.
+
+Where each is used, with its license, is in [the attribution](docs/attribution.md) and [the notices](crates/mado-app/assets/licenses.txt).
+
 An Alkaline Software app, MIT licensed.
