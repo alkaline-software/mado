@@ -171,6 +171,18 @@ impl Refused {
     }
 }
 
+/// The system's alert sound, as the person chose it: a window did not go
+/// where a key asked. A probe copy makes none. Elsewhere none.
+pub fn beep() {
+    #[cfg(target_os = "macos")]
+    if !probe() {
+        extern "C" {
+            fn NSBeep();
+        }
+        unsafe { NSBeep() };
+    }
+}
+
 /// Where the window in front is, off the main thread; Mado's own on it.
 /// Elsewhere none.
 #[cfg(target_os = "macos")]

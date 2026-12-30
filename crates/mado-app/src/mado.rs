@@ -376,8 +376,9 @@ impl Mado {
         .detach();
     }
 
-    /// A move that did not go: noted in the log, and shown, a shake of the
-    /// footprint over the window that stays. When Accessibility is what it
+    /// A move that did not go: noted in the log, heard, the system's alert
+    /// sound as in Rectangle, and shown, a shake of the footprint over the
+    /// window that stays. When Accessibility is what it
     /// wants, the settings show where it is given, since nothing moves until
     /// it is. With no window in front there is nothing to show it on.
     fn refused_move(&mut self, action: Action, why: crate::sys::Refused, cx: &mut Context<Self>) {
@@ -385,6 +386,8 @@ impl Mado {
         if why == crate::sys::Refused::NotTrusted {
             self.trusted = false;
             self.open_settings(Some("general"), cx);
+        } else if why != crate::sys::Refused::Busy {
+            crate::sys::beep();
         }
         if why.of_a_window() {
             let own = crate::sys::own_window().filter(|_| cx.active_window().is_some()).map(|(_, f)| f);
