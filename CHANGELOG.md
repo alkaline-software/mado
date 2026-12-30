@@ -4,7 +4,7 @@
 
 1. **Restore takes back a tiling.** Right after Tile in Rows, in Columns or in a Grid, one Restore puts every window back as it stood, and the windows of a tiling land together, a slow app's too.
 2. **Hold Larger or Smaller** and the window goes on growing or shrinking until you let go.
-3. **A sign where a window cannot be moved.** The outline that shows where a window will go shakes over one its app holds in place.
+3. **A sign where a window cannot be moved.** The outline that shows where a window will go shakes over one its app holds in place, and the Mac's alert sounds.
 4. **Told at the start when macOS tiles too.** While macOS's own tiling clashes with Mado's snap areas, General says so and leads to where it is turned off.
 5. **The apps Mado ignores** are listed in the settings, on General, where any of them can be added or taken off.
 6. **Settings laid out anew.** Actions is Shortcuts now, every group has its name, every list and button is as in Alkaline's other apps, and they open on General every time.
@@ -18,6 +18,7 @@
 - Bottom Left and Bottom Right after Maximize are the right height, and Smaller works on a window at the screen's foot.
 - The outline of a drag goes even when the system never says the button was let go, and a window on its way is let arrive when Mado quits.
 - Shortcuts come back by themselves after you leave the settings with one waiting for its keys.
+- The settings no longer open at a shortcut over an app that was replaced while it ran.
 - An update never puts your choices back.
 
 ## v0.1.5
