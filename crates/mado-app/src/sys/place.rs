@@ -400,7 +400,21 @@ fn front_app() -> Result<Element, Refused> {
         return Ok(app);
     }
     let system = Element::system().ok_or(Refused::NoWindow)?;
-    system.element("AXFocusedApplication").map_err(|e| if e == API_DISABLED { Refused::NotTrusted } else { Refused::NoWindow })
+    system.element("AXFocusedApplication").map_err(why)
+}
+
+/// Why a question went unanswered. `API_DISABLED` is said both when Mado
+/// has no Accessibility and when one app alone cannot be asked: a copy
+/// still running after its files were deleted, as an update can leave one,
+/// is no longer known to the system, and nobody may ask it anything until
+/// it is opened again. The Dock tells the two apart. Taken for the first,
+/// the second opened Mado's settings at every shortcut.
+fn why(error: i32) -> Refused {
+    match error {
+        API_DISABLED if super::ax::trusted() => Refused::Unreadable,
+        API_DISABLED => Refused::NotTrusted,
+        _ => Refused::NoWindow,
+    }
 }
 
 /// The app's window in front: the one it says has focus, else its main
@@ -425,7 +439,7 @@ fn in_front(action: Action, own: bool) -> Result<(Element, Element, u64, Rect), 
     }
     let window = front_window(&app).map_err(|e| {
         super::log(format_args!("{}: no window in {:?}: {e}", action.key(), app.pid()));
-        if e == API_DISABLED { Refused::NotTrusted } else { Refused::NoWindow }
+        why(e)
     })?;
     let said = window.values(["AXFullScreen", "AXRole", "AXPosition", "AXSize"]);
     if said.bool(0) == Some(true) {
@@ -524,7 +538,7 @@ pub fn tile(action: Action, screens: &[Screen], memory: &Mutex<Memory>, pointer:
     let front = match front_app() {
         Err(Refused::NotTrusted) => return Err(Refused::NotTrusted),
         Ok(app) if app.pid() != Some(own) => match app.element("AXFocusedWindow") {
-            Err(API_DISABLED) => return Err(Refused::NotTrusted),
+            Err(API_DISABLED) if !super::ax::trusted() => return Err(Refused::NotTrusted),
             w => w.ok().and_then(|w| frame_of(&w)),
         },
         _ => None,
