@@ -85,4 +85,4 @@ The tree of the repository, a line a file: `docs/layout.md`.
 cargo test -p mado-core -p mado-app
 ```
 
-The core's tests need no Mac and no window: the layout's are frames in and frames out. `tests/core.rs` points `MADO_HOME` at a temp folder (`isolated()`), so no test reads or writes the person's settings. The app's tests hold the languages' table to the phrases the code and the core ask for, and the icons to the ones the code names. `rust.yml` runs them on every system the studio builds for.
+The core's tests need no Mac and no window: the layout's are frames in and frames out. `tests/core.rs` points `MADO_HOME` at a temp folder (`isolated()`), so no test reads or writes the person's settings. The app's tests hold the languages' table to the phrases the code and the core ask for, and the icons to the ones the code names. `scripts/release-check.sh` runs every one before a tag.
