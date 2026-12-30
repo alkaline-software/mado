@@ -298,6 +298,62 @@ fn by_command(app: &Element, window: &Element, action: Action, before: Rect) -> 
     moved.then_some(last)
 }
 
+/// The window of an app nobody may ask (`why`), moved by the keys of
+/// macOS's own command sent to that app alone: Fill, Center and Return to
+/// Previous Size take them. The halves are arrows, which an app takes only
+/// from the keyboard itself, and nothing else has a key: those are refused.
+/// Where it came to is the window server's word. Off the main thread, a
+/// second at most.
+fn by_keys(action: Action, screens: &[Screen]) -> Option<Plan> {
+    extern "C" {
+        fn CGEventSourceCreate(state: i32) -> *mut std::ffi::c_void;
+        fn CGEventCreateKeyboardEvent(source: *mut std::ffi::c_void, key: u16, down: bool) -> *mut std::ffi::c_void;
+        fn CGEventSetFlags(event: *mut std::ffi::c_void, flags: u64);
+        fn CGEventPostToPid(pid: i32, event: *mut std::ffi::c_void);
+        fn CFRelease(it: *mut std::ffi::c_void);
+    }
+    /// A source of its own: the keys the person still holds are not in it.
+    const PRIVATE: i32 = -1;
+    const FN_CONTROL: u64 = 0x80_0000 | 0x4_0000;
+    let key = match command(action)? {
+        Command::Letter("F") => 3,
+        Command::Letter("C") => 8,
+        Command::Letter("R") => 15,
+        _ => return None,
+    };
+    let pid = front_app().ok()?.pid()?;
+    let before = super::ax::frame_on_screen(pid)?;
+    unsafe {
+        let source = CGEventSourceCreate(PRIVATE);
+        for down in [true, false] {
+            let event = CGEventCreateKeyboardEvent(source, key, down);
+            if !event.is_null() {
+                CGEventSetFlags(event, FN_CONTROL);
+                CGEventPostToPid(pid, event);
+                CFRelease(event);
+            }
+        }
+        if !source.is_null() {
+            CFRelease(source);
+        }
+    }
+    let started = std::time::Instant::now();
+    let (mut last, mut same, mut moved) = (before, 0, false);
+    while started.elapsed() < Duration::from_secs(1) {
+        std::thread::sleep(Duration::from_millis(16));
+        let now = super::ax::frame_on_screen(pid)?;
+        same = if now.near(&last) { same + 1 } else { 0 };
+        moved |= same == 0;
+        last = now;
+        if (moved && same >= 3) || (!moved && started.elapsed() > Duration::from_millis(300)) {
+            break;
+        }
+    }
+    super::log(format_args!("{}: by its keys, {before:?} -> {last:?}", action.key()));
+    let screen = layout::screen_of(&last, screens)?;
+    moved.then_some(Plan { frame: last, screen, action, crossed: false })
+}
+
 /// Mado's own window, the window `id`, carried to `to` over a moment
 /// by AppKit, as macOS's own tiling carries a window: its curve and time,
 /// fitted to the frames of a window the system tiled (350 ms). The
@@ -475,6 +531,11 @@ pub fn front(action: Action, screens: &[Screen], memory: &Mutex<Memory>, own: bo
     if action == Action::Restore && memory.is_tiled() && !matches!(found, Err(Refused::Ours | Refused::NotTrusted)) {
         // Right after a tiling, all of it is taken back.
         if let Some(plan) = untile(&mut memory, found.as_ref().ok().map(|(_, _, id, at)| (*id, *at)), screens) {
+            return Ok((plan, false));
+        }
+    }
+    if !own && matches!(found, Err(Refused::Unreadable)) {
+        if let Some(plan) = by_keys(action, screens) {
             return Ok((plan, false));
         }
     }
